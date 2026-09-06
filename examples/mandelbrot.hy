@@ -246,7 +246,7 @@ fn main() {
         max_ms = seconds * 1000;
     }
     let every = env_nonneg("COIL_VK_MANDEL_EVERY", 1);
-    let hold = env_nonneg("COIL_VK_MANDEL_HOLD", 2);
+    let hold = env_nonneg("COIL_VK_MANDEL_HOLD", 3);
 
     let win_r = create_vulkan("coil-vulkan mandelbrot", w, h);
     let win = match win_r {
