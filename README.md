@@ -2,11 +2,11 @@
 
 Vulkan present path for [Coil](https://github.com/ardax-corp/coil-lang) using [coil-sdl](https://github.com/ardax-corp/coil-sdl) for window/WSI. Package-native FFI (`extern "vk"`). Not coil-lang HostInvoke. Not a full Vulkan binding.
 
-v1 creates an instance, picks a graphics+present queue, builds a swapchain from an SDL `VkSurfaceKHR`, and can **clear + present** a frame (or upload RGBA). Event polling stays on coil-sdl.
+v1 creates an instance, picks a graphics+present queue, builds a swapchain from an SDL `VkSurfaceKHR`, and can **clear + present**, upload RGBA, or draw a **hard-coded triangle / colored quad** through a tiny graphics pipeline. Event polling stays on coil-sdl.
 
 ## Status
 
-v1 — `init` / `available` / `from_window` / `clear_present` / `present_rgba`.
+v1 — `init` / `available` / `from_window` / `clear_present` / `present_rgba` / `draw_triangle` / `draw_quad`.
 
 ## How it uses coil-sdl
 
@@ -71,9 +71,11 @@ Demos (need display + ICD locally; print `skip:` without ICD/window):
 ```bash
 coil --allow-dload vk --allow-dload sdl examples/clear_loop.hy
 coil --allow-dload vk --allow-dload sdl examples/mandelbrot.hy
+coil --allow-dload vk --allow-dload sdl examples/triangle.hy
+# COIL_VK_MODE=quad  — colored fullscreen quad instead of the triangle
 ```
 
-Mandelbrot uploads Coil RGBA through `present_rgba`, blits to the swapchain, and prints avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`). Quit / Esc ends early. `COIL_VK_FRAMES` / `COIL_VK_SECONDS` cap the run.
+Demos print avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`) and quit on Quit / Esc. `COIL_VK_FRAMES` / `COIL_VK_SECONDS` cap the run. The triangle demo draws through a render-pass pipeline (embedded SPIR-V), not `clear_present` / `present_rgba`.
 
 ## API pointers
 
@@ -84,6 +86,8 @@ Mandelbrot uploads Coil RGBA through `present_rgba`, blits to the swapchain, and
 | `from_window(win.handle)` | instance / surface / device / swapchain |
 | `ctx.clear_present(r,g,b,a)` | clear swapchain image + present |
 | `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA + present |
+| `ctx.draw_triangle()` | RGB triangle (embedded SPIR-V) + present |
+| `ctx.draw_quad(r,g,b,a)` | fullscreen colored quad + present |
 | `sdl` `poll` | events (`Quit` / keys / mouse) |
 
 See [docs/api.md](docs/api.md) and [docs/consume.md](docs/consume.md).

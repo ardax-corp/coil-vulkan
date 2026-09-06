@@ -49,6 +49,8 @@ init()?;
 let win = create_vulkan("hi", 640, 480)?;
 let ctx = from_window(win.handle)?;
 ctx.clear_present(16, 32, 64, 255)?;
+ctx.draw_triangle()?;
+ctx.draw_quad(32, 96, 160, 255)?;
 ```
 
 Run with `--allow-dload vk --allow-dload sdl`. `make test` writes a native sha256 pin for `libvk`.
