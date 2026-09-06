@@ -15,6 +15,9 @@ extern "vk" {
     fn coil_vk_rgba_finish(int handle) -> int;
     fn coil_vk_draw_triangle(int handle) -> int;
     fn coil_vk_draw_quad(int handle, int r, int g, int b, int a) -> int;
+    fn coil_vk_set_present_mode(int handle, int mode) -> int;
+    fn coil_vk_set_vsync(int handle, int enabled) -> int;
+    fn coil_vk_present_mode(int handle) -> int;
 }
 
 enum VkError {
@@ -26,6 +29,12 @@ enum VkError {
     Present,
     Invalid,
     Unavailable,
+}
+
+enum PresentMode {
+    Immediate,
+    Mailbox,
+    Fifo,
 }
 
 class Context {
@@ -86,12 +95,11 @@ fn from_window(int sdl_win) -> Result<Context, VkError> {
         raise VkError::Invalid;
     }
     let h = coil_vk_context_from_sdl(sdl_win);
+    if h < 0 {
+        raise err_from_code(h);
+    }
     if h == 0 {
-        let msg = coil_vk_last_error();
-        if msg != "" {
-            raise VkError::Unavailable;
-        }
-        raise VkError::Surface;
+        raise VkError::Unavailable;
     }
     return new Context(h);
 }
@@ -193,6 +201,55 @@ impl Context {
             raise VkError::Invalid;
         }
         check_rc(coil_vk_draw_quad(self.handle, r, g, b, a))?;
+        return ();
+    }
+
+    pub fn present_mode() -> Result<PresentMode, VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let m = coil_vk_present_mode(self.handle);
+        if m < 0 {
+            raise err_from_code(m);
+        }
+        if m == 0 {
+            return PresentMode::Immediate;
+        }
+        if m == 1 {
+            return PresentMode::Mailbox;
+        }
+        return PresentMode::Fifo;
+    }
+
+    pub fn set_present_mode(PresentMode mode) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let n = 2;
+        match mode {
+            PresentMode::Immediate => {
+                n = 0;
+            },
+            PresentMode::Mailbox => {
+                n = 1;
+            },
+            PresentMode::Fifo => {
+                n = 2;
+            },
+        };
+        check_rc(coil_vk_set_present_mode(self.handle, n))?;
+        return ();
+    }
+
+    pub fn set_vsync(bool enabled) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let flag = 0;
+        if enabled {
+            flag = 1;
+        }
+        check_rc(coil_vk_set_vsync(self.handle, flag))?;
         return ();
     }
 }
