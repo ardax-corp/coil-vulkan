@@ -42,6 +42,20 @@ int main(void) {
 
     expect(coil_vk_choose_extent(1920, 0, 1, 1, 4096, 4096, 1920, 1080, &w, &h) == -5, "zero height rejects");
 
+    {
+        int fifo_only[] = {COIL_VK_PRESENT_FIFO};
+        int imm_fifo[] = {COIL_VK_PRESENT_IMMEDIATE, COIL_VK_PRESENT_FIFO};
+        int box_fifo[] = {COIL_VK_PRESENT_MAILBOX, COIL_VK_PRESENT_FIFO};
+        int all[] = {COIL_VK_PRESENT_IMMEDIATE, COIL_VK_PRESENT_MAILBOX, COIL_VK_PRESENT_FIFO};
+        expect(coil_vk_pick_present_mode(fifo_only, 1, COIL_VK_WANT_NO_VSYNC) == COIL_VK_PRESENT_FIFO, "vsync off fifo only");
+        expect(coil_vk_pick_present_mode(imm_fifo, 2, COIL_VK_WANT_NO_VSYNC) == COIL_VK_PRESENT_IMMEDIATE, "vsync off immediate");
+        expect(coil_vk_pick_present_mode(box_fifo, 2, COIL_VK_WANT_NO_VSYNC) == COIL_VK_PRESENT_MAILBOX, "vsync off mailbox");
+        expect(coil_vk_pick_present_mode(all, 3, COIL_VK_WANT_VSYNC) == COIL_VK_PRESENT_FIFO, "vsync on fifo");
+        expect(coil_vk_pick_present_mode(all, 3, COIL_VK_WANT_DEFAULT) == COIL_VK_PRESENT_MAILBOX, "default mailbox");
+        expect(coil_vk_pick_present_mode(imm_fifo, 2, COIL_VK_WANT_MAILBOX) == COIL_VK_PRESENT_FIFO, "mailbox falls to fifo");
+        expect(coil_vk_pick_present_mode(NULL, 0, COIL_VK_WANT_DEFAULT) == COIL_VK_PRESENT_FIFO, "empty modes fifo");
+    }
+
     /* Current policy: reset only before submit; restore fence if submit fails. */
     expect(!coil_vk_model_next_wait_hangs(0, 0, 1, 1, 1), "acquire fail after wait");
     expect(!coil_vk_model_next_wait_hangs(0, 1, 0, 1, 1), "begin fail after acquire");

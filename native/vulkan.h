@@ -29,3 +29,6 @@ int64_t coil_vk_rgba_finish(int64_t ctx);
 int64_t coil_vk_draw_triangle(int64_t ctx);
 int64_t coil_vk_draw_quad(int64_t ctx, int64_t r, int64_t g, int64_t b, int64_t a);
 int64_t coil_vk_present_rgba(int64_t ctx, const int64_t *pixels, int64_t n, int64_t w, int64_t h);
+int64_t coil_vk_set_present_mode(int64_t ctx, int64_t mode);
+int64_t coil_vk_set_vsync(int64_t ctx, int64_t enabled);
+int64_t coil_vk_present_mode(int64_t ctx);
