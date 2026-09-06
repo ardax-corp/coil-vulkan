@@ -764,20 +764,6 @@ static int build_views_fbs(
     return COIL_VK_OK;
 }
 
-static int create_views_fbs(CoilVkCtx *c) {
-    VkImageView *views = NULL;
-    VkFramebuffer *fbs = NULL;
-    int rc = build_views_fbs(c, c->images, c->image_count, c->extent, c->format, &views, &fbs);
-    if (rc != COIL_VK_OK) {
-        return rc;
-    }
-    destroy_views_fbs(c);
-    c->views = views;
-    c->framebuffers = fbs;
-    c->fb_count = c->image_count;
-    return COIL_VK_OK;
-}
-
 static int create_swapchain(CoilVkCtx *c) {
     if (c->device) {
         vkDeviceWaitIdle(c->device);
