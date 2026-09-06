@@ -37,7 +37,9 @@ A real present needs:
 - A display (X11/Wayland, Cocoa, Win32) — SDL dummy **cannot** create a Vulkan window
 - A Vulkan ICD (GPU driver, MoltenVK, or lavapipe / `mesa-vulkan-drivers`)
 
-Without an ICD: native **compile** still succeeds if headers/loader are present. `available()` is false; `make smoke` and `make test` **skip** present and exit 0.
+Without an ICD: native **compile** still succeeds if headers/loader are present. `available()` is false; `make smoke` and `make test` **skip** present and exit 0. `make smoke` also runs headless `native/unit` checks (extent reject / fence hang model) that do not need a display.
+
+Present returns `Swapchain` while the window is minimized (`0×0` current extent) instead of creating an invalid swapchain. Retry after restore.
 
 macOS: MoltenVK if you want runtime; otherwise document-and-skip (CI does this). Windows: best-effort compile; runtime soft-skip is OK.
 
