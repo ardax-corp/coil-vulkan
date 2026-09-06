@@ -43,6 +43,8 @@ C callers can use `coil_vk_present_rgba(ctx, int64_t *components, n, w, h)` (one
 
 `clear_present` / `present_rgba` use transfer commands. `draw_triangle` / `draw_quad` use a render pass and an embedded SPIR-V graphics pipeline (`gl_VertexIndex`, no vertex buffer; quad color is a push constant). The surface must support `TRANSFER_DST` (clear/rgba) and `COLOR_ATTACHMENT` (draw). Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain, image views, and framebuffers.
 
+A `0×0` surface extent (minimized window, or some WSI) is **not** turned into a swapchain. Present returns `Swapchain` and leaves the context intact — retry after the window has a nonzero size. Failed acquire / begin / submit does not leave a frame fence unsignaled (that would deadlock the next `WaitForFences`).
+
 ## Errors
 
 | Variant | When |
@@ -51,7 +53,7 @@ C callers can use `coil_vk_present_rgba(ctx, int64_t *components, n, w, h)` (one
 | `Instance` | `vkCreateInstance` failed |
 | `Device` | Device create / queue pick failed |
 | `Surface` | SDL surface create failed |
-| `Swapchain` | Swapchain create failed |
+| `Swapchain` | Swapchain create failed, or present while the surface extent is `0×0` (minimized) |
 | `Present` | Acquire / submit / present / upload failed |
 | `Invalid` | Bad handle, size, or buffer length |
 | `Unavailable` | No ICD, no present-capable device, or non-Vulkan window |

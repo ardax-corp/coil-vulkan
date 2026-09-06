@@ -1,4 +1,5 @@
 #include "vulkan.h"
+#include "vk_logic.h"
 #include "shaders.inc"
 
 #include <stdio.h>
@@ -272,24 +273,33 @@ int64_t coil_vk_available(void) {
     return 1;
 }
 
+static void destroy_view_fb_arrays(
+    VkDevice device,
+    VkImageView *views,
+    VkFramebuffer *framebuffers,
+    uint32_t n
+) {
+    if (device && framebuffers) {
+        for (uint32_t i = 0; i < n; i++) {
+            if (framebuffers[i]) {
+                vkDestroyFramebuffer(device, framebuffers[i], NULL);
+            }
+        }
+    }
+    free(framebuffers);
+    if (device && views) {
+        for (uint32_t i = 0; i < n; i++) {
+            if (views[i]) {
+                vkDestroyImageView(device, views[i], NULL);
+            }
+        }
+    }
+    free(views);
+}
+
 static void destroy_views_fbs(CoilVkCtx *c) {
-    if (c->device && c->framebuffers) {
-        for (uint32_t i = 0; i < c->fb_count; i++) {
-            if (c->framebuffers[i]) {
-                vkDestroyFramebuffer(c->device, c->framebuffers[i], NULL);
-            }
-        }
-    }
-    free(c->framebuffers);
+    destroy_view_fb_arrays(c->device, c->views, c->framebuffers, c->fb_count);
     c->framebuffers = NULL;
-    if (c->device && c->views) {
-        for (uint32_t i = 0; i < c->fb_count; i++) {
-            if (c->views[i]) {
-                vkDestroyImageView(c->device, c->views[i], NULL);
-            }
-        }
-    }
-    free(c->views);
     c->views = NULL;
     c->fb_count = 0;
 }
@@ -699,50 +709,58 @@ static int ensure_graphics(CoilVkCtx *c) {
     return COIL_VK_OK;
 }
 
-static int create_views_fbs(CoilVkCtx *c) {
-    destroy_views_fbs(c);
-    if (!c->image_count || !c->render_pass) {
+static int build_views_fbs(
+    CoilVkCtx *c,
+    VkImage *images,
+    uint32_t count,
+    VkExtent2D extent,
+    VkFormat format,
+    VkImageView **out_views,
+    VkFramebuffer **out_fbs
+) {
+    if (!count || !c->render_pass || !images) {
         set_err("no swapchain images");
         return COIL_VK_ERR_SWAPCHAIN;
     }
-    c->views = (VkImageView *)calloc(c->image_count, sizeof(VkImageView));
-    c->framebuffers = (VkFramebuffer *)calloc(c->image_count, sizeof(VkFramebuffer));
-    if (!c->views || !c->framebuffers) {
+    VkImageView *views = (VkImageView *)calloc(count, sizeof(VkImageView));
+    VkFramebuffer *fbs = (VkFramebuffer *)calloc(count, sizeof(VkFramebuffer));
+    if (!views || !fbs) {
         set_err("oom");
-        destroy_views_fbs(c);
+        destroy_view_fb_arrays(c->device, views, fbs, count);
         return COIL_VK_ERR_SWAPCHAIN;
     }
-    c->fb_count = c->image_count;
-    for (uint32_t i = 0; i < c->image_count; i++) {
+    for (uint32_t i = 0; i < count; i++) {
         VkImageViewCreateInfo vi = {0};
         vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        vi.image = c->images[i];
+        vi.image = images[i];
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = c->format;
+        vi.format = format;
         vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         vi.subresourceRange.levelCount = 1;
         vi.subresourceRange.layerCount = 1;
-        VkResult r = vkCreateImageView(c->device, &vi, NULL, &c->views[i]);
+        VkResult r = vkCreateImageView(c->device, &vi, NULL, &views[i]);
         if (r != VK_SUCCESS) {
             set_err_vk("CreateImageView", r);
-            destroy_views_fbs(c);
+            destroy_view_fb_arrays(c->device, views, fbs, count);
             return COIL_VK_ERR_SWAPCHAIN;
         }
         VkFramebufferCreateInfo fi = {0};
         fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         fi.renderPass = c->render_pass;
         fi.attachmentCount = 1;
-        fi.pAttachments = &c->views[i];
-        fi.width = c->extent.width;
-        fi.height = c->extent.height;
+        fi.pAttachments = &views[i];
+        fi.width = extent.width;
+        fi.height = extent.height;
         fi.layers = 1;
-        r = vkCreateFramebuffer(c->device, &fi, NULL, &c->framebuffers[i]);
+        r = vkCreateFramebuffer(c->device, &fi, NULL, &fbs[i]);
         if (r != VK_SUCCESS) {
             set_err_vk("CreateFramebuffer", r);
-            destroy_views_fbs(c);
+            destroy_view_fb_arrays(c->device, views, fbs, count);
             return COIL_VK_ERR_SWAPCHAIN;
         }
     }
+    *out_views = views;
+    *out_fbs = fbs;
     return COIL_VK_OK;
 }
 
@@ -750,7 +768,6 @@ static int create_swapchain(CoilVkCtx *c) {
     if (c->device) {
         vkDeviceWaitIdle(c->device);
     }
-    destroy_views_fbs(c);
     VkSurfaceCapabilitiesKHR caps;
     VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c->phys, c->surface, &caps);
     if (r != VK_SUCCESS) {
@@ -779,34 +796,27 @@ static int create_swapchain(CoilVkCtx *c) {
         }
     }
     free(fmts);
-    c->format = chosen.format;
-    c->color_space = chosen.colorSpace;
 
-    if (caps.currentExtent.width != UINT32_MAX) {
-        c->extent = caps.currentExtent;
-    } else {
-        int64_t w = coil_sdl_window_width(c->sdl_win);
-        int64_t h = coil_sdl_window_height(c->sdl_win);
-        if (w < 1) {
-            w = 1;
-        }
-        if (h < 1) {
-            h = 1;
-        }
-        c->extent.width = (uint32_t)w;
-        c->extent.height = (uint32_t)h;
-        if (c->extent.width < caps.minImageExtent.width) {
-            c->extent.width = caps.minImageExtent.width;
-        }
-        if (c->extent.height < caps.minImageExtent.height) {
-            c->extent.height = caps.minImageExtent.height;
-        }
-        if (caps.maxImageExtent.width && c->extent.width > caps.maxImageExtent.width) {
-            c->extent.width = caps.maxImageExtent.width;
-        }
-        if (caps.maxImageExtent.height && c->extent.height > caps.maxImageExtent.height) {
-            c->extent.height = caps.maxImageExtent.height;
-        }
+    VkExtent2D extent;
+    if (coil_vk_choose_extent(
+            caps.currentExtent.width,
+            caps.currentExtent.height,
+            caps.minImageExtent.width,
+            caps.minImageExtent.height,
+            caps.maxImageExtent.width,
+            caps.maxImageExtent.height,
+            coil_sdl_window_width(c->sdl_win),
+            coil_sdl_window_height(c->sdl_win),
+            &extent.width,
+            &extent.height
+        ) != 0) {
+        set_err("swapchain extent is 0x0 (minimized or empty WSI)");
+        return COIL_VK_ERR_SWAPCHAIN;
+    }
+
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        set_err("surface lacks TRANSFER_DST (clear/rgba present)");
+        return COIL_VK_ERR_SWAPCHAIN;
     }
 
     uint32_t imgs = caps.minImageCount + 1;
@@ -835,14 +845,10 @@ static int create_swapchain(CoilVkCtx *c) {
     sci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     sci.surface = c->surface;
     sci.minImageCount = imgs;
-    sci.imageFormat = c->format;
-    sci.imageColorSpace = c->color_space;
-    sci.imageExtent = c->extent;
+    sci.imageFormat = chosen.format;
+    sci.imageColorSpace = chosen.colorSpace;
+    sci.imageExtent = extent;
     sci.imageArrayLayers = 1;
-    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-        set_err("surface lacks TRANSFER_DST (clear/rgba present)");
-        return COIL_VK_ERR_SWAPCHAIN;
-    }
     sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = caps.currentTransform;
@@ -859,25 +865,59 @@ static int create_swapchain(CoilVkCtx *c) {
         set_err_vk("CreateSwapchain", r);
         return COIL_VK_ERR_SWAPCHAIN;
     }
-    if (c->swapchain) {
-        vkDestroySwapchainKHR(c->device, c->swapchain, NULL);
-    }
-    c->swapchain = next;
-    free(c->images);
-    c->images = NULL;
-    vkGetSwapchainImagesKHR(c->device, c->swapchain, &c->image_count, NULL);
-    c->images = (VkImage *)calloc(c->image_count, sizeof(VkImage));
-    if (!c->images) {
+
+    uint32_t image_count = 0;
+    vkGetSwapchainImagesKHR(c->device, next, &image_count, NULL);
+    VkImage *images = (VkImage *)calloc(image_count, sizeof(VkImage));
+    if (!images) {
+        vkDestroySwapchainKHR(c->device, next, NULL);
         set_err("oom");
         return COIL_VK_ERR_SWAPCHAIN;
     }
-    vkGetSwapchainImagesKHR(c->device, c->swapchain, &c->image_count, c->images);
-    refresh_blit_caps(c);
+    vkGetSwapchainImagesKHR(c->device, next, &image_count, images);
+
+    VkFormat old_format = c->format;
+    VkColorSpaceKHR old_cs = c->color_space;
+    VkExtent2D old_extent = c->extent;
+    c->format = chosen.format;
+    c->color_space = chosen.colorSpace;
+    c->extent = extent;
+
     int rc = ensure_graphics(c);
     if (rc != COIL_VK_OK) {
+        c->format = old_format;
+        c->color_space = old_cs;
+        c->extent = old_extent;
+        free(images);
+        vkDestroySwapchainKHR(c->device, next, NULL);
         return rc;
     }
-    return create_views_fbs(c);
+
+    VkImageView *views = NULL;
+    VkFramebuffer *fbs = NULL;
+    rc = build_views_fbs(c, images, image_count, extent, chosen.format, &views, &fbs);
+    if (rc != COIL_VK_OK) {
+        c->format = old_format;
+        c->color_space = old_cs;
+        c->extent = old_extent;
+        free(images);
+        vkDestroySwapchainKHR(c->device, next, NULL);
+        return rc;
+    }
+
+    destroy_views_fbs(c);
+    if (c->swapchain) {
+        vkDestroySwapchainKHR(c->device, c->swapchain, NULL);
+    }
+    free(c->images);
+    c->images = images;
+    c->image_count = image_count;
+    c->swapchain = next;
+    c->views = views;
+    c->framebuffers = fbs;
+    c->fb_count = image_count;
+    refresh_blit_caps(c);
+    return COIL_VK_OK;
 }
 
 static int pick_device(CoilVkCtx *c) {
@@ -1164,6 +1204,22 @@ static void barrier_image(
     vkCmdPipelineBarrier(cmd, src_s, dst_s, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+static int restore_signaled_fence(CoilVkCtx *c, uint32_t frame) {
+    if (c->device && c->fences[frame]) {
+        vkDestroyFence(c->device, c->fences[frame], NULL);
+        c->fences[frame] = VK_NULL_HANDLE;
+    }
+    VkFenceCreateInfo fci = {0};
+    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VkResult r = vkCreateFence(c->device, &fci, NULL, &c->fences[frame]);
+    if (r != VK_SUCCESS) {
+        set_err_vk("CreateFence", r);
+        return COIL_VK_ERR_PRESENT;
+    }
+    return COIL_VK_OK;
+}
+
 static int present_image(CoilVkCtx *c, uint32_t idx, uint32_t frame, VkPipelineStageFlags wait_stage) {
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -1174,9 +1230,15 @@ static int present_image(CoilVkCtx *c, uint32_t idx, uint32_t frame, VkPipelineS
     si.pCommandBuffers = &c->cmd[frame];
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &c->render[frame];
-    VkResult r = vkQueueSubmit(c->queue, 1, &si, c->fences[frame]);
+    VkResult r = vkResetFences(c->device, 1, &c->fences[frame]);
+    if (r != VK_SUCCESS) {
+        set_err_vk("ResetFences", r);
+        return COIL_VK_ERR_PRESENT;
+    }
+    r = vkQueueSubmit(c->queue, 1, &si, c->fences[frame]);
     if (r != VK_SUCCESS) {
         set_err_vk("QueueSubmit", r);
+        restore_signaled_fence(c, frame);
         return COIL_VK_ERR_PRESENT;
     }
     VkPresentInfoKHR pi = {0};
@@ -1198,13 +1260,16 @@ static int present_image(CoilVkCtx *c, uint32_t idx, uint32_t frame, VkPipelineS
 }
 
 static int acquire_begin(CoilVkCtx *c, uint32_t *out_idx, uint32_t *out_frame) {
+    if (!c->swapchain || c->extent.width == 0 || c->extent.height == 0) {
+        set_err("swapchain extent is 0x0 (minimized or empty WSI)");
+        return COIL_VK_ERR_SWAPCHAIN;
+    }
     uint32_t frame = c->frame % COIL_VK_FRAMES;
     VkResult r = vkWaitForFences(c->device, 1, &c->fences[frame], VK_TRUE, UINT64_MAX);
     if (r != VK_SUCCESS) {
         set_err_vk("WaitForFences", r);
         return COIL_VK_ERR_PRESENT;
     }
-    vkResetFences(c->device, 1, &c->fences[frame]);
     uint32_t idx = 0;
     r = vkAcquireNextImageKHR(c->device, c->swapchain, UINT64_MAX, c->acquire[frame], VK_NULL_HANDLE, &idx);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {

@@ -62,7 +62,7 @@ endif
 
 LIB_PATH := $(ARTIFACT_DIR)/$(LIB)
 
-.PHONY: all artifact clean smoke print-artifact print-platform shaders
+.PHONY: all artifact clean smoke print-artifact print-platform shaders unit
 
 all: artifact
 
@@ -81,20 +81,29 @@ shaders:
 	glslangValidator -V -S frag shaders/color.frag -o shaders/color.frag.spv
 	python3 gen_shaders.py
 
-vulkan.o: vulkan.c vulkan.h shaders.inc
+vk_logic.o: vk_logic.c vk_logic.h
+	$(CC) $(CFLAGS) $(CFLAGS_PIC) -c -o $@ vk_logic.c
+
+vulkan.o: vulkan.c vulkan.h vk_logic.h shaders.inc
 	$(CC) $(CFLAGS) $(CFLAGS_PIC) $(VK_CFLAGS) -c -o $@ vulkan.c
 
-$(LIB_PATH): vulkan.o
+$(LIB_PATH): vulkan.o vk_logic.o
 	$(CC) $(LDFLAGS_SHLIB) -o $@ $^ $(VK_LIBS) $(DL_LIBS)
+
+unit.bin: unit.c vk_logic.o vk_logic.h
+	$(CC) $(CFLAGS) -o $@ unit.c vk_logic.o
+
+unit: unit.bin
+	./unit.bin
 
 smoke.bin: smoke.c vulkan.h $(LIB_PATH)
 	$(CC) $(CFLAGS) $(VK_CFLAGS) -o $@ smoke.c -L$(ARTIFACT_DIR) -lvk $(SMOKE_RPATH) $(VK_LIBS)
 
-smoke: smoke.bin
+smoke: unit smoke.bin
 	CI=true ./smoke.bin
 
 clean:
-	rm -f vulkan.o smoke.bin smoke \
+	rm -f vulkan.o vk_logic.o unit.bin smoke.bin smoke \
 		$(ARTIFACT_DIR)/libvk.so \
 		$(ARTIFACT_DIR)/libvk.dylib \
 		$(ARTIFACT_DIR)/libvk.dll \
