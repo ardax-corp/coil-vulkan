@@ -34,7 +34,7 @@ jobs:
 
       - name: Install deps (macOS)
         if: matrix.os == 'macos-latest'
-        run: brew install molten-vk vulkan-headers || brew install vulkan-headers
+        run: brew install molten-vk vulkan-headers vulkan-loader pkg-config
 
       - name: Install deps (Windows)
         if: matrix.windows

@@ -23,8 +23,21 @@ endif
 
 VK_CFLAGS := $(shell pkg-config --cflags vulkan 2>/dev/null)
 VK_LIBS := $(shell pkg-config --libs vulkan 2>/dev/null)
+ifeq ($(VK_CFLAGS),)
+  ifneq ($(wildcard /opt/homebrew/include/vulkan/vulkan.h),)
+    VK_CFLAGS := -I/opt/homebrew/include
+  else ifneq ($(wildcard /usr/local/include/vulkan/vulkan.h),)
+    VK_CFLAGS := -I/usr/local/include
+  endif
+endif
 ifeq ($(VK_LIBS),)
-  VK_LIBS := -lvulkan
+  ifneq ($(wildcard /opt/homebrew/lib/libvulkan.dylib),)
+    VK_LIBS := -L/opt/homebrew/lib -lvulkan
+  else ifneq ($(wildcard /usr/local/lib/libvulkan.dylib),)
+    VK_LIBS := -L/usr/local/lib -lvulkan
+  else
+    VK_LIBS := -lvulkan
+  endif
 endif
 
 ifeq ($(PLATFORM),macos)
