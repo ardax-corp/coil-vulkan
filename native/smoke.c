@@ -40,6 +40,12 @@ int main(void) {
     if (coil_vk_width(0) != COIL_VK_ERR_INVALID) {
         fail("width 0");
     }
+    if (coil_vk_draw_triangle(0) != COIL_VK_ERR_INVALID) {
+        fail("draw_triangle 0");
+    }
+    if (coil_vk_draw_quad(0, 255, 0, 0, 255) != COIL_VK_ERR_INVALID) {
+        fail("draw_quad 0");
+    }
     if (coil_vk_rgba_begin(0, 4, 4) != COIL_VK_ERR_INVALID) {
         fail("rgba_begin 0");
     }

@@ -34,12 +34,14 @@ Handles are opaque native pointers cast to `int`. `Context` runs `coil_vk_contex
 | `clear_present(r,g,b,a)` | Clear (0–255) + present |
 | `present_rgba(Vec<byte>, w, h)` | Upload `w×h×4` RGBA + present (fullscreen blit) |
 | `rgba_begin` / `rgba_push` / `rgba_finish` | Incremental fill, then present |
+| `draw_triangle()` | Hard-coded RGB triangle + present |
+| `draw_quad(r,g,b,a)` | Fullscreen colored quad (0–255) + present |
 
 `present_rgba` walks `Vec<byte>` through `rgba_push` (Coil FFI cannot pass packed byte arrays). Native copies into a host-visible staging buffer, then into an `R8G8B8A8` image and **blits** to the swapchain (scale + format convert). If blit is unavailable, it copies 1:1 (swizzle to BGRA when needed) and clears the leftover region black.
 
 C callers can use `coil_vk_present_rgba(ctx, int64_t *components, n, w, h)` (one `int64` per channel).
 
-Present uses transfer commands only (no graphics pipeline). The surface must support `TRANSFER_DST`. Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain.
+`clear_present` / `present_rgba` use transfer commands. `draw_triangle` / `draw_quad` use a render pass and an embedded SPIR-V graphics pipeline (`gl_VertexIndex`, no vertex buffer; quad color is a push constant). The surface must support `TRANSFER_DST` (clear/rgba) and `COLOR_ATTACHMENT` (draw). Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain, image views, and framebuffers.
 
 ## Errors
 
@@ -54,7 +56,7 @@ Present uses transfer commands only (no graphics pipeline). The surface must sup
 | `Invalid` | Bad handle, size, or buffer length |
 | `Unavailable` | No ICD, no present-capable device, or non-Vulkan window |
 
-When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure. `examples/mandelbrot.hy` follows the same skip pattern as `examples/clear_loop.hy`.
+When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure. `examples/mandelbrot.hy` and `examples/triangle.hy` follow the same skip pattern as `examples/clear_loop.hy`.
 
 ## C ABI (FFI)
 

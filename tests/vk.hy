@@ -46,6 +46,8 @@ test("dropped context is Invalid") {
     must_unit(init());
     let ctx = new Context(0);
     expect_invalid_unit(ctx.clear_present(0, 0, 0, 255));
+    expect_invalid_unit(ctx.draw_triangle());
+    expect_invalid_unit(ctx.draw_quad(255, 0, 0, 255));
     match ctx.width() {
         Result::Ok(_) => panic "expected Invalid",
         Result::Err(e) => match e {

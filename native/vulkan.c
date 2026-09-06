@@ -1,4 +1,5 @@
 #include "vulkan.h"
+#include "shaders.inc"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,6 +144,14 @@ typedef struct {
     uint32_t tex_h;
     int can_blit;
     VkFilter blit_filter;
+    VkImageView *views;
+    VkFramebuffer *framebuffers;
+    uint32_t fb_count;
+    VkRenderPass render_pass;
+    VkPipelineLayout pipe_layout;
+    VkPipeline pipe_tri;
+    VkPipeline pipe_quad;
+    VkFormat pipe_format;
     int64_t sdl_win;
 } CoilVkCtx;
 
@@ -263,10 +272,61 @@ int64_t coil_vk_available(void) {
     return 1;
 }
 
+static void destroy_views_fbs(CoilVkCtx *c) {
+    if (c->device && c->framebuffers) {
+        for (uint32_t i = 0; i < c->fb_count; i++) {
+            if (c->framebuffers[i]) {
+                vkDestroyFramebuffer(c->device, c->framebuffers[i], NULL);
+            }
+        }
+    }
+    free(c->framebuffers);
+    c->framebuffers = NULL;
+    if (c->device && c->views) {
+        for (uint32_t i = 0; i < c->fb_count; i++) {
+            if (c->views[i]) {
+                vkDestroyImageView(c->device, c->views[i], NULL);
+            }
+        }
+    }
+    free(c->views);
+    c->views = NULL;
+    c->fb_count = 0;
+}
+
+static void destroy_graphics(CoilVkCtx *c) {
+    if (!c->device) {
+        c->pipe_tri = VK_NULL_HANDLE;
+        c->pipe_quad = VK_NULL_HANDLE;
+        c->pipe_layout = VK_NULL_HANDLE;
+        c->render_pass = VK_NULL_HANDLE;
+        c->pipe_format = 0;
+        return;
+    }
+    if (c->pipe_tri) {
+        vkDestroyPipeline(c->device, c->pipe_tri, NULL);
+        c->pipe_tri = VK_NULL_HANDLE;
+    }
+    if (c->pipe_quad) {
+        vkDestroyPipeline(c->device, c->pipe_quad, NULL);
+        c->pipe_quad = VK_NULL_HANDLE;
+    }
+    if (c->pipe_layout) {
+        vkDestroyPipelineLayout(c->device, c->pipe_layout, NULL);
+        c->pipe_layout = VK_NULL_HANDLE;
+    }
+    if (c->render_pass) {
+        vkDestroyRenderPass(c->device, c->render_pass, NULL);
+        c->render_pass = VK_NULL_HANDLE;
+    }
+    c->pipe_format = 0;
+}
+
 static void destroy_swapchain(CoilVkCtx *c) {
     if (c->device) {
         vkDeviceWaitIdle(c->device);
     }
+    destroy_views_fbs(c);
     if (c->images) {
         free(c->images);
         c->images = NULL;
@@ -317,6 +377,7 @@ static void destroy_ctx(CoilVkCtx *c) {
     destroy_staging(c);
     destroy_tex(c);
     destroy_swapchain(c);
+    destroy_graphics(c);
     for (int i = 0; i < COIL_VK_FRAMES; i++) {
         if (c->device && c->fences[i]) {
             vkDestroyFence(c->device, c->fences[i], NULL);
@@ -465,7 +526,231 @@ static void refresh_blit_caps(CoilVkCtx *c) {
     }
 }
 
+static VkShaderModule make_shader(VkDevice dev, const uint32_t *words, uint32_t nwords) {
+    VkShaderModuleCreateInfo ci = {0};
+    ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    ci.codeSize = (size_t)nwords * 4u;
+    ci.pCode = words;
+    VkShaderModule mod = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(dev, &ci, NULL, &mod) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    return mod;
+}
+
+static int create_one_pipeline(
+    CoilVkCtx *c,
+    VkShaderModule vs,
+    VkShaderModule fs,
+    VkPipeline *out
+) {
+    VkPipelineShaderStageCreateInfo stages[2];
+    memset(stages, 0, sizeof(stages));
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vs;
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = fs;
+    stages[1].pName = "main";
+
+    VkPipelineVertexInputStateCreateInfo vi = {0};
+    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    VkPipelineInputAssemblyStateCreateInfo ia = {0};
+    ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp = {0};
+    vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    vp.viewportCount = 1;
+    vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs = {0};
+    rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms = {0};
+    ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState blend_att = {0};
+    blend_att.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo cb = {0};
+    cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    cb.attachmentCount = 1;
+    cb.pAttachments = &blend_att;
+    VkDynamicState dyn_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dyn = {0};
+    dyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dyn.dynamicStateCount = 2;
+    dyn.pDynamicStates = dyn_states;
+
+    VkGraphicsPipelineCreateInfo gci = {0};
+    gci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    gci.stageCount = 2;
+    gci.pStages = stages;
+    gci.pVertexInputState = &vi;
+    gci.pInputAssemblyState = &ia;
+    gci.pViewportState = &vp;
+    gci.pRasterizationState = &rs;
+    gci.pMultisampleState = &ms;
+    gci.pColorBlendState = &cb;
+    gci.pDynamicState = &dyn;
+    gci.layout = c->pipe_layout;
+    gci.renderPass = c->render_pass;
+    gci.subpass = 0;
+    VkResult r = vkCreateGraphicsPipelines(c->device, VK_NULL_HANDLE, 1, &gci, NULL, out);
+    if (r != VK_SUCCESS) {
+        set_err_vk("CreateGraphicsPipelines", r);
+        return COIL_VK_ERR_DEVICE;
+    }
+    return COIL_VK_OK;
+}
+
+static int ensure_graphics(CoilVkCtx *c) {
+    if (c->render_pass && c->pipe_tri && c->pipe_quad && c->pipe_format == c->format) {
+        return COIL_VK_OK;
+    }
+    destroy_views_fbs(c);
+    destroy_graphics(c);
+
+    VkAttachmentDescription att = {0};
+    att.format = c->format;
+    att.samples = VK_SAMPLE_COUNT_1_BIT;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    att.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentReference color_ref = {0};
+    color_ref.attachment = 0;
+    color_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkSubpassDescription sub = {0};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    sub.colorAttachmentCount = 1;
+    sub.pColorAttachments = &color_ref;
+    VkSubpassDependency dep = {0};
+    dep.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dep.dstSubpass = 0;
+    dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo rp = {0};
+    rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    rp.attachmentCount = 1;
+    rp.pAttachments = &att;
+    rp.subpassCount = 1;
+    rp.pSubpasses = &sub;
+    rp.dependencyCount = 1;
+    rp.pDependencies = &dep;
+    VkResult r = vkCreateRenderPass(c->device, &rp, NULL, &c->render_pass);
+    if (r != VK_SUCCESS) {
+        set_err_vk("CreateRenderPass", r);
+        return COIL_VK_ERR_DEVICE;
+    }
+
+    VkPushConstantRange pcr = {0};
+    pcr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    pcr.offset = 0;
+    pcr.size = 16;
+    VkPipelineLayoutCreateInfo lci = {0};
+    lci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    lci.pushConstantRangeCount = 1;
+    lci.pPushConstantRanges = &pcr;
+    r = vkCreatePipelineLayout(c->device, &lci, NULL, &c->pipe_layout);
+    if (r != VK_SUCCESS) {
+        set_err_vk("CreatePipelineLayout", r);
+        destroy_graphics(c);
+        return COIL_VK_ERR_DEVICE;
+    }
+
+    VkShaderModule vs_tri = make_shader(c->device, tri_vert_spv, tri_vert_spv_words);
+    VkShaderModule vs_quad = make_shader(c->device, quad_vert_spv, quad_vert_spv_words);
+    VkShaderModule fs = make_shader(c->device, color_frag_spv, color_frag_spv_words);
+    if (!vs_tri || !vs_quad || !fs) {
+        set_err("CreateShaderModule");
+        if (vs_tri) {
+            vkDestroyShaderModule(c->device, vs_tri, NULL);
+        }
+        if (vs_quad) {
+            vkDestroyShaderModule(c->device, vs_quad, NULL);
+        }
+        if (fs) {
+            vkDestroyShaderModule(c->device, fs, NULL);
+        }
+        destroy_graphics(c);
+        return COIL_VK_ERR_DEVICE;
+    }
+    int rc = create_one_pipeline(c, vs_tri, fs, &c->pipe_tri);
+    if (rc == COIL_VK_OK) {
+        rc = create_one_pipeline(c, vs_quad, fs, &c->pipe_quad);
+    }
+    vkDestroyShaderModule(c->device, vs_tri, NULL);
+    vkDestroyShaderModule(c->device, vs_quad, NULL);
+    vkDestroyShaderModule(c->device, fs, NULL);
+    if (rc != COIL_VK_OK) {
+        destroy_graphics(c);
+        return rc;
+    }
+    c->pipe_format = c->format;
+    return COIL_VK_OK;
+}
+
+static int create_views_fbs(CoilVkCtx *c) {
+    destroy_views_fbs(c);
+    if (!c->image_count || !c->render_pass) {
+        set_err("no swapchain images");
+        return COIL_VK_ERR_SWAPCHAIN;
+    }
+    c->views = (VkImageView *)calloc(c->image_count, sizeof(VkImageView));
+    c->framebuffers = (VkFramebuffer *)calloc(c->image_count, sizeof(VkFramebuffer));
+    if (!c->views || !c->framebuffers) {
+        set_err("oom");
+        destroy_views_fbs(c);
+        return COIL_VK_ERR_SWAPCHAIN;
+    }
+    c->fb_count = c->image_count;
+    for (uint32_t i = 0; i < c->image_count; i++) {
+        VkImageViewCreateInfo vi = {0};
+        vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        vi.image = c->images[i];
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = c->format;
+        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        vi.subresourceRange.levelCount = 1;
+        vi.subresourceRange.layerCount = 1;
+        VkResult r = vkCreateImageView(c->device, &vi, NULL, &c->views[i]);
+        if (r != VK_SUCCESS) {
+            set_err_vk("CreateImageView", r);
+            destroy_views_fbs(c);
+            return COIL_VK_ERR_SWAPCHAIN;
+        }
+        VkFramebufferCreateInfo fi = {0};
+        fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        fi.renderPass = c->render_pass;
+        fi.attachmentCount = 1;
+        fi.pAttachments = &c->views[i];
+        fi.width = c->extent.width;
+        fi.height = c->extent.height;
+        fi.layers = 1;
+        r = vkCreateFramebuffer(c->device, &fi, NULL, &c->framebuffers[i]);
+        if (r != VK_SUCCESS) {
+            set_err_vk("CreateFramebuffer", r);
+            destroy_views_fbs(c);
+            return COIL_VK_ERR_SWAPCHAIN;
+        }
+    }
+    return COIL_VK_OK;
+}
+
 static int create_swapchain(CoilVkCtx *c) {
+    if (c->device) {
+        vkDeviceWaitIdle(c->device);
+    }
+    destroy_views_fbs(c);
     VkSurfaceCapabilitiesKHR caps;
     VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c->phys, c->surface, &caps);
     if (r != VK_SUCCESS) {
@@ -588,7 +873,11 @@ static int create_swapchain(CoilVkCtx *c) {
     }
     vkGetSwapchainImagesKHR(c->device, c->swapchain, &c->image_count, c->images);
     refresh_blit_caps(c);
-    return COIL_VK_OK;
+    int rc = ensure_graphics(c);
+    if (rc != COIL_VK_OK) {
+        return rc;
+    }
+    return create_views_fbs(c);
 }
 
 static int pick_device(CoilVkCtx *c) {
@@ -875,8 +1164,7 @@ static void barrier_image(
     vkCmdPipelineBarrier(cmd, src_s, dst_s, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
-static int present_image(CoilVkCtx *c, uint32_t idx, uint32_t frame) {
-    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+static int present_image(CoilVkCtx *c, uint32_t idx, uint32_t frame, VkPipelineStageFlags wait_stage) {
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.waitSemaphoreCount = 1;
@@ -993,7 +1281,7 @@ int64_t coil_vk_clear_present(int64_t handle, int64_t r, int64_t g, int64_t b, i
         set_err_vk("EndCommandBuffer", vr);
         return COIL_VK_ERR_PRESENT;
     }
-    return present_image(c, idx, frame);
+    return present_image(c, idx, frame, VK_PIPELINE_STAGE_TRANSFER_BIT);
 }
 
 int64_t coil_vk_rgba_begin(int64_t handle, int64_t w, int64_t h) {
@@ -1216,7 +1504,7 @@ static int present_rgba_bytes(CoilVkCtx *c, const uint8_t *pixels, uint32_t w, u
         set_err_vk("EndCommandBuffer", vr);
         return COIL_VK_ERR_PRESENT;
     }
-    return present_image(c, idx, frame);
+    return present_image(c, idx, frame, VK_PIPELINE_STAGE_TRANSFER_BIT);
 }
 
 int64_t coil_vk_rgba_finish(int64_t handle) {
@@ -1259,4 +1547,79 @@ int64_t coil_vk_present_rgba(int64_t handle, const int64_t *pixels, int64_t n, i
     c->stage_w = (int)w;
     c->stage_h = (int)h;
     return present_rgba_bytes(c, c->stage, (uint32_t)w, (uint32_t)h);
+}
+
+static int draw_prim(CoilVkCtx *c, VkPipeline pipe, const float *color4) {
+    if (!c->pipe_tri || !c->framebuffers || !c->fb_count) {
+        set_err("graphics pipeline not ready");
+        return COIL_VK_ERR_PRESENT;
+    }
+    uint32_t idx = 0;
+    uint32_t frame = 0;
+    int rc = acquire_begin(c, &idx, &frame);
+    if (rc != COIL_VK_OK) {
+        return rc;
+    }
+    if (idx >= c->fb_count) {
+        set_err("swapchain image index");
+        return COIL_VK_ERR_PRESENT;
+    }
+    VkCommandBuffer cmd = c->cmd[frame];
+    VkClearValue clear;
+    memset(&clear, 0, sizeof(clear));
+    clear.color.float32[0] = 0.06f;
+    clear.color.float32[1] = 0.07f;
+    clear.color.float32[2] = 0.10f;
+    clear.color.float32[3] = 1.0f;
+    VkRenderPassBeginInfo rp = {0};
+    rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rp.renderPass = c->render_pass;
+    rp.framebuffer = c->framebuffers[idx];
+    rp.renderArea.extent = c->extent;
+    rp.clearValueCount = 1;
+    rp.pClearValues = &clear;
+    vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport vp = {0};
+    vp.width = (float)c->extent.width;
+    vp.height = (float)c->extent.height;
+    vp.minDepth = 0.0f;
+    vp.maxDepth = 1.0f;
+    VkRect2D scissor = {0};
+    scissor.extent = c->extent;
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    if (color4) {
+        vkCmdPushConstants(cmd, c->pipe_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16, color4);
+    }
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cmd);
+    VkResult vr = vkEndCommandBuffer(cmd);
+    if (vr != VK_SUCCESS) {
+        set_err_vk("EndCommandBuffer", vr);
+        return COIL_VK_ERR_PRESENT;
+    }
+    return present_image(c, idx, frame, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+}
+
+int64_t coil_vk_draw_triangle(int64_t handle) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
+    }
+    return draw_prim(c, c->pipe_tri, NULL);
+}
+
+int64_t coil_vk_draw_quad(int64_t handle, int64_t r, int64_t g, int64_t b, int64_t a) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
+    }
+    float color[4] = {
+        (float)clamp_u8(r) / 255.0f,
+        (float)clamp_u8(g) / 255.0f,
+        (float)clamp_u8(b) / 255.0f,
+        (float)clamp_u8(a) / 255.0f,
+    };
+    return draw_prim(c, c->pipe_quad, color);
 }

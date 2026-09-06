@@ -62,7 +62,7 @@ endif
 
 LIB_PATH := $(ARTIFACT_DIR)/$(LIB)
 
-.PHONY: all artifact clean smoke print-artifact print-platform
+.PHONY: all artifact clean smoke print-artifact print-platform shaders
 
 all: artifact
 
@@ -74,7 +74,14 @@ print-platform:
 print-artifact:
 	@echo $(LIB_PATH)
 
-vulkan.o: vulkan.c vulkan.h
+shaders:
+	@command -v glslangValidator >/dev/null 2>&1 || { echo "glslangValidator required"; exit 1; }
+	glslangValidator -V -S vert shaders/tri.vert -o shaders/tri.vert.spv
+	glslangValidator -V -S vert shaders/quad.vert -o shaders/quad.vert.spv
+	glslangValidator -V -S frag shaders/color.frag -o shaders/color.frag.spv
+	python3 gen_shaders.py
+
+vulkan.o: vulkan.c vulkan.h shaders.inc
 	$(CC) $(CFLAGS) $(CFLAGS_PIC) $(VK_CFLAGS) -c -o $@ vulkan.c
 
 $(LIB_PATH): vulkan.o
