@@ -2,6 +2,7 @@
 #include "vk_logic.h"
 #include "shaders.inc"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #define COIL_VK_ERR_BUF 512
 #define COIL_VK_FRAMES 2
 #define COIL_VK_MAX_EXT 64
+#define COIL_VK_MAX_DIM 16384
 
 typedef int64_t (*coil_sdl_i_i)(int64_t);
 typedef int64_t (*coil_sdl_i_ii)(int64_t, int64_t);
@@ -182,6 +184,17 @@ static int clamp_u8(int64_t v) {
         return 255;
     }
     return (int)v;
+}
+
+static int rgba_need(int64_t w, int64_t h, size_t *need) {
+    if (w <= 0 || h <= 0 || w > COIL_VK_MAX_DIM || h > COIL_VK_MAX_DIM) {
+        return 0;
+    }
+    if ((size_t)h != 0 && (size_t)w > (SIZE_MAX / 4u) / (size_t)h) {
+        return 0;
+    }
+    *need = (size_t)w * (size_t)h * 4u;
+    return 1;
 }
 
 static CoilVkCtx *as_ctx(int64_t handle) {
@@ -1395,11 +1408,11 @@ int64_t coil_vk_rgba_begin(int64_t handle, int64_t w, int64_t h) {
     if (!c) {
         return COIL_VK_ERR_INVALID;
     }
-    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+    size_t need = 0;
+    if (!rgba_need(w, h, &need)) {
         set_err("invalid rgba size");
         return COIL_VK_ERR_INVALID;
     }
-    size_t need = (size_t)w * (size_t)h * 4u;
     if (c->stage_cap < need) {
         uint8_t *next = (uint8_t *)realloc(c->stage, need);
         if (!next) {
@@ -1421,7 +1434,7 @@ int64_t coil_vk_rgba_push(int64_t handle, int64_t r, int64_t g, int64_t b, int64
         set_err("rgba not begun");
         return COIL_VK_ERR_INVALID;
     }
-    if (c->stage_len + 4 > c->stage_cap) {
+    if (c->stage_len + 4 > (size_t)c->stage_w * (size_t)c->stage_h * 4u) {
         set_err("rgba overflow");
         return COIL_VK_ERR_INVALID;
     }
@@ -1429,6 +1442,26 @@ int64_t coil_vk_rgba_push(int64_t handle, int64_t r, int64_t g, int64_t b, int64
     c->stage[c->stage_len++] = (uint8_t)clamp_u8(g);
     c->stage[c->stage_len++] = (uint8_t)clamp_u8(b);
     c->stage[c->stage_len++] = (uint8_t)clamp_u8(a);
+    return COIL_VK_OK;
+}
+
+int64_t coil_vk_rgba_push_n(int64_t handle, const int64_t *channels, int64_t n) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c || !c->stage) {
+        set_err("rgba not begun");
+        return COIL_VK_ERR_INVALID;
+    }
+    if (!channels || n < 0) {
+        set_err("invalid rgba buffer");
+        return COIL_VK_ERR_INVALID;
+    }
+    if (c->stage_len + (size_t)n > (size_t)c->stage_w * (size_t)c->stage_h * 4u) {
+        set_err("rgba overflow");
+        return COIL_VK_ERR_INVALID;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        c->stage[c->stage_len++] = (uint8_t)clamp_u8(channels[i]);
+    }
     return COIL_VK_OK;
 }
 
@@ -1628,31 +1661,20 @@ int64_t coil_vk_rgba_finish(int64_t handle) {
 }
 
 int64_t coil_vk_present_rgba(int64_t handle, const int64_t *pixels, int64_t n, int64_t w, int64_t h) {
-    CoilVkCtx *c = as_ctx(handle);
-    if (!c) {
-        return COIL_VK_ERR_INVALID;
-    }
-    if (!pixels || w <= 0 || h <= 0 || w > 16384 || h > 16384 || n < w * h * 4) {
+    size_t need = 0;
+    if (!pixels || !rgba_need(w, h, &need) || n < (int64_t)need) {
         set_err("invalid rgba buffer");
         return COIL_VK_ERR_INVALID;
     }
-    size_t need = (size_t)w * (size_t)h * 4u;
-    if (c->stage_cap < need) {
-        uint8_t *next = (uint8_t *)realloc(c->stage, need);
-        if (!next) {
-            set_err("oom");
-            return COIL_VK_ERR_PRESENT;
-        }
-        c->stage = next;
-        c->stage_cap = need;
+    int64_t rc = coil_vk_rgba_begin(handle, w, h);
+    if (rc != COIL_VK_OK) {
+        return rc;
     }
-    for (size_t i = 0; i < need; i++) {
-        c->stage[i] = (uint8_t)clamp_u8(pixels[i]);
+    rc = coil_vk_rgba_push_n(handle, pixels, (int64_t)need);
+    if (rc != COIL_VK_OK) {
+        return rc;
     }
-    c->stage_len = need;
-    c->stage_w = (int)w;
-    c->stage_h = (int)h;
-    return present_rgba_bytes(c, c->stage, (uint32_t)w, (uint32_t)h);
+    return coil_vk_rgba_finish(handle);
 }
 
 static int draw_prim(CoilVkCtx *c, VkPipeline pipe, const float *color4) {

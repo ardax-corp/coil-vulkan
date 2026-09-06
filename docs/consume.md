@@ -14,6 +14,8 @@ coil-sdl v1 at `9904b266` is renderer/RGBA blit only. This package needs the Vul
 
 **Pin (main):** `8a14390188164bdf7cb6a48b62e1563d3b0aa72e` — GetWindowSize / poll Other / examples-ci (includes WSI). Newer `main` is fine if it still has those symbols.
 
+coil-sdl `2f9eaa70400bc26820ac6d4b3bb1efb4cdf90f67` adds bulk `rgba_push_n` on the **SDL blit** path. This package mirrors that ABI in `libvk` (`coil_vk_rgba_push_n`); it does **not** call SDL's push. The WSI pin above is still enough to consume windows.
+
 This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `[ffi] search_paths`.
 
 Until spool resolves git deps, the working path is a **sibling clone**.
