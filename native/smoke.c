@@ -23,7 +23,7 @@ int main(void) {
         char *err = coil_vk_last_error();
         printf("skip: no vulkan icd/device (%s)\n", err ? err : "");
         free(err);
-        if (coil_vk_context_from_sdl(0) != 0) {
+        if (coil_vk_context_from_sdl(0) != COIL_VK_ERR_INVALID) {
             fail("invalid window should fail");
         }
         coil_vk_shutdown();
@@ -31,7 +31,7 @@ int main(void) {
         return 0;
     }
 
-    if (coil_vk_context_from_sdl(0) != 0) {
+    if (coil_vk_context_from_sdl(0) != COIL_VK_ERR_INVALID) {
         fail("invalid window should fail");
     }
     if (coil_vk_clear_present(0, 0, 0, 0, 255) != COIL_VK_ERR_INVALID) {
@@ -54,6 +54,15 @@ int main(void) {
     }
     if (coil_vk_present_rgba(0, NULL, 0, 4, 4) != COIL_VK_ERR_INVALID) {
         fail("present_rgba 0");
+    }
+    if (coil_vk_set_present_mode(0, 2) != COIL_VK_ERR_INVALID) {
+        fail("set_present_mode 0");
+    }
+    if (coil_vk_set_vsync(0, 0) != COIL_VK_ERR_INVALID) {
+        fail("set_vsync 0");
+    }
+    if (coil_vk_present_mode(0) != COIL_VK_ERR_INVALID) {
+        fail("present_mode 0");
     }
 
     coil_vk_shutdown();

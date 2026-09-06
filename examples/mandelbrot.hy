@@ -216,6 +216,12 @@ fn main() {
             return;
         },
     };
+    if ci == false {
+        match ctx.set_vsync(false) {
+            Result::Ok(_) => {},
+            Result::Err(_) => {},
+        };
+    }
 
     let px: Vec<byte> = Vec::new();
     let n = bw * bh * 4;

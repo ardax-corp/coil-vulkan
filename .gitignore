@@ -6,5 +6,6 @@
 *.hyc
 smoke
 smoke.bin
+unit.bin
 target/
 coil.lock

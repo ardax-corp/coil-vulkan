@@ -154,6 +154,8 @@ typedef struct {
     VkPipeline pipe_quad;
     VkFormat pipe_format;
     int64_t sdl_win;
+    int present_want;
+    VkPresentModeKHR present_mode;
 } CoilVkCtx;
 
 static char g_err[COIL_VK_ERR_BUF];
@@ -831,15 +833,16 @@ static int create_swapchain(CoilVkCtx *c) {
         VkPresentModeKHR *modes = (VkPresentModeKHR *)calloc(mode_n, sizeof(*modes));
         if (modes) {
             vkGetPhysicalDeviceSurfacePresentModesKHR(c->phys, c->surface, &mode_n, modes);
-            for (uint32_t i = 0; i < mode_n; i++) {
-                if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) {
-                    mode = modes[i];
-                    break;
-                }
+            int as_int[16];
+            int pn = mode_n > 16 ? 16 : (int)mode_n;
+            for (int i = 0; i < pn; i++) {
+                as_int[i] = (int)modes[i];
             }
+            mode = (VkPresentModeKHR)coil_vk_pick_present_mode(as_int, pn, c->present_want);
             free(modes);
         }
     }
+    c->present_mode = mode;
 
     VkSwapchainCreateInfoKHR sci = {0};
     sci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -991,19 +994,19 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     }
     if (sdl_win == 0) {
         set_err("invalid sdl window");
-        return 0;
+        return COIL_VK_ERR_INVALID;
     }
     if (!load_sdl()) {
-        return 0;
+        return COIL_VK_ERR_UNAVAILABLE;
     }
     if (coil_sdl_window_is_vulkan(sdl_win) != 1) {
         set_err("sdl window is not vulkan");
-        return 0;
+        return COIL_VK_ERR_UNAVAILABLE;
     }
     int64_t ext_n = coil_sdl_vulkan_ext_count(sdl_win);
     if (ext_n < 0) {
         set_err("sdl vulkan extensions");
-        return 0;
+        return COIL_VK_ERR_SURFACE;
     }
     const char *exts[COIL_VK_MAX_EXT];
     char *owned[COIL_VK_MAX_EXT];
@@ -1030,9 +1033,11 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
             free(owned[i]);
         }
         set_err("oom");
-        return 0;
+        return COIL_VK_ERR_INIT;
     }
     c->sdl_win = sdl_win;
+    c->present_want = COIL_VK_WANT_DEFAULT;
+    c->present_mode = VK_PRESENT_MODE_FIFO_KHR;
 
     VkApplicationInfo app = {0};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -1053,21 +1058,21 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     if (r != VK_SUCCESS) {
         set_err_vk("CreateInstance", r);
         destroy_ctx(c);
-        return 0;
+        return COIL_VK_ERR_INSTANCE;
     }
 
     int64_t surf = coil_sdl_vulkan_create_surface(sdl_win, (int64_t)(uint64_t)(uintptr_t)c->instance);
     if (surf == 0) {
         set_err("sdl create surface");
         destroy_ctx(c);
-        return 0;
+        return COIL_VK_ERR_SURFACE;
     }
     c->surface = (VkSurfaceKHR)(uint64_t)surf;
 
     int rc = pick_device(c);
     if (rc != COIL_VK_OK) {
         destroy_ctx(c);
-        return 0;
+        return rc;
     }
 
     const char *dev_exts[4];
@@ -1107,7 +1112,7 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     if (r != VK_SUCCESS) {
         set_err_vk("CreateDevice", r);
         destroy_ctx(c);
-        return 0;
+        return COIL_VK_ERR_DEVICE;
     }
     vkGetDeviceQueue(c->device, c->qfamily, 0, &c->queue);
 
@@ -1119,7 +1124,7 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     if (r != VK_SUCCESS) {
         set_err_vk("CreateCommandPool", r);
         destroy_ctx(c);
-        return 0;
+        return COIL_VK_ERR_DEVICE;
     }
     VkCommandBufferAllocateInfo cai = {0};
     cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -1130,7 +1135,7 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     if (r != VK_SUCCESS) {
         set_err_vk("AllocateCommandBuffers", r);
         destroy_ctx(c);
-        return 0;
+        return COIL_VK_ERR_DEVICE;
     }
     VkSemaphoreCreateInfo sci = {0};
     sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -1143,13 +1148,14 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
             vkCreateFence(c->device, &fci, NULL, &c->fences[i]) != VK_SUCCESS) {
             set_err("sync objects");
             destroy_ctx(c);
-            return 0;
+            return COIL_VK_ERR_DEVICE;
         }
     }
 
-    if (create_swapchain(c) != COIL_VK_OK) {
+    rc = create_swapchain(c);
+    if (rc != COIL_VK_OK) {
         destroy_ctx(c);
-        return 0;
+        return rc;
     }
     set_err("");
     return (int64_t)(uintptr_t)c;
@@ -1177,6 +1183,41 @@ int64_t coil_vk_height(int64_t handle) {
         return COIL_VK_ERR_INVALID;
     }
     return (int64_t)c->extent.height;
+}
+
+int64_t coil_vk_present_mode(int64_t handle) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
+    }
+    return (int64_t)c->present_mode;
+}
+
+int64_t coil_vk_set_present_mode(int64_t handle, int64_t mode) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
+    }
+    if (mode == COIL_VK_PRESENT_IMMEDIATE) {
+        c->present_want = COIL_VK_WANT_IMMEDIATE;
+    } else if (mode == COIL_VK_PRESENT_MAILBOX) {
+        c->present_want = COIL_VK_WANT_MAILBOX;
+    } else if (mode == COIL_VK_PRESENT_FIFO) {
+        c->present_want = COIL_VK_WANT_FIFO;
+    } else {
+        set_err("unknown present mode");
+        return COIL_VK_ERR_INVALID;
+    }
+    return create_swapchain(c);
+}
+
+int64_t coil_vk_set_vsync(int64_t handle, int64_t enabled) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
+    }
+    c->present_want = enabled ? COIL_VK_WANT_VSYNC : COIL_VK_WANT_NO_VSYNC;
+    return create_swapchain(c);
 }
 
 static void barrier_image(

@@ -196,6 +196,12 @@ fn main() {
             return;
         },
     };
+    if ci == false {
+        match ctx.set_vsync(false) {
+            Result::Ok(_) => {},
+            Result::Err(_) => {},
+        };
+    }
 
     log_line(format("draw %s win=%ix%i frames=%i\n", mode, w, h, max_frames));
 

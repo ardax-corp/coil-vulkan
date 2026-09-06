@@ -45,6 +45,57 @@ int coil_vk_choose_extent(
     return 0;
 }
 
+static int mode_available(const int *modes, int n, int mode) {
+    int i;
+    if (!modes || n <= 0) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if (modes[i] == mode) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int first_of(const int *modes, int n, const int *pref, int pref_n) {
+    int i;
+    for (i = 0; i < pref_n; i++) {
+        if (mode_available(modes, n, pref[i])) {
+            return pref[i];
+        }
+    }
+    if (mode_available(modes, n, COIL_VK_PRESENT_FIFO)) {
+        return COIL_VK_PRESENT_FIFO;
+    }
+    if (modes && n > 0) {
+        return modes[0];
+    }
+    return COIL_VK_PRESENT_FIFO;
+}
+
+int coil_vk_pick_present_mode(const int *modes, int n, int want) {
+    int pref[3];
+    int pref_n = 0;
+    if (want == COIL_VK_WANT_VSYNC || want == COIL_VK_WANT_FIFO) {
+        pref[pref_n++] = COIL_VK_PRESENT_FIFO;
+    } else if (want == COIL_VK_WANT_NO_VSYNC) {
+        pref[pref_n++] = COIL_VK_PRESENT_IMMEDIATE;
+        pref[pref_n++] = COIL_VK_PRESENT_MAILBOX;
+        pref[pref_n++] = COIL_VK_PRESENT_FIFO;
+    } else if (want == COIL_VK_WANT_IMMEDIATE) {
+        pref[pref_n++] = COIL_VK_PRESENT_IMMEDIATE;
+        pref[pref_n++] = COIL_VK_PRESENT_FIFO;
+    } else if (want == COIL_VK_WANT_MAILBOX) {
+        pref[pref_n++] = COIL_VK_PRESENT_MAILBOX;
+        pref[pref_n++] = COIL_VK_PRESENT_FIFO;
+    } else {
+        pref[pref_n++] = COIL_VK_PRESENT_MAILBOX;
+        pref[pref_n++] = COIL_VK_PRESENT_FIFO;
+    }
+    return first_of(modes, n, pref, pref_n);
+}
+
 int coil_vk_model_next_wait_hangs(
     int reset_after_wait,
     int acquire_ok,

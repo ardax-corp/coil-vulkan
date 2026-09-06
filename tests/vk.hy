@@ -1,4 +1,4 @@
-use vk::{Context, VkError, init, shutdown, available, from_window, last_error};
+use vk::{Context, PresentMode, VkError, init, shutdown, available, from_window, last_error};
 
 fn must_unit(Result r) {
     match r {
@@ -48,7 +48,16 @@ test("dropped context is Invalid") {
     expect_invalid_unit(ctx.clear_present(0, 0, 0, 255));
     expect_invalid_unit(ctx.draw_triangle());
     expect_invalid_unit(ctx.draw_quad(255, 0, 0, 255));
+    expect_invalid_unit(ctx.set_vsync(false));
+    expect_invalid_unit(ctx.set_present_mode(PresentMode::Fifo));
     match ctx.width() {
+        Result::Ok(_) => panic "expected Invalid",
+        Result::Err(e) => match e {
+            VkError::Invalid => {},
+            default => panic "expected Invalid",
+        },
+    };
+    match ctx.present_mode() {
         Result::Ok(_) => panic "expected Invalid",
         Result::Err(e) => match e {
             VkError::Invalid => {},

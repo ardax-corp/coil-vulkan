@@ -12,7 +12,7 @@ coil-sdl v1 at `9904b266` is renderer/RGBA blit only. This package needs the Vul
 - `vulkan_ext_count` / `vulkan_ext_at`
 - `vulkan_create_surface` → `VkSurfaceKHR`
 
-**Pin (main):** `b4971dfe1e056100b1a39816319a670f10738a7d` — Mandelbrot blit demo (includes WSI). Newer `main` is fine if it still has those symbols.
+**Pin (main):** `8a14390188164bdf7cb6a48b62e1563d3b0aa72e` — GetWindowSize / poll Other / examples-ci (includes WSI). Newer `main` is fine if it still has those symbols.
 
 This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `[ffi] search_paths`.
 
@@ -33,7 +33,7 @@ search_paths = ["./native", "../coil-sdl/native"]
 Build order:
 
 ```bash
-make -C ../coil-sdl   # WSI pin b4971dfe+
+make -C ../coil-sdl   # WSI pin 8a143901+
 make
 ```
 
@@ -82,7 +82,7 @@ content_hash = '<tree SHA>'
 [[package]]
 name = 'sdl'
 git = 'https://github.com/ardax-corp/coil-sdl.git'
-rev = 'b4971dfe1e056100b1a39816319a670f10738a7d'
+rev = '8a14390188164bdf7cb6a48b62e1563d3b0aa72e'
 content_hash = '<tree SHA>'
 ```
 
@@ -101,3 +101,5 @@ git rev-parse 'HEAD^{tree}'
 ## CI / headless
 
 Ubuntu runners typically have no presentable Vulkan window. Install `libvulkan-dev` (and optionally `mesa-vulkan-drivers`) so the **cdylib compiles**. Runtime smoke must soft-skip when `available()` is false or `create_vulkan` fails (dummy video driver). Do not fail the package matrix on missing GPU.
+
+CI after `make test` runs `make examples-ci` (`clear_loop` / `mandelbrot` / `triangle`) against a sibling coil-sdl checkout at the pin above. Soft-skip is exit 0. Native compile of this package still does not require coil-sdl headers.
