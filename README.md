@@ -1,11 +1,89 @@
 # coil-vulkan
 
-Vulkan present path for [Coil](https://github.com/ardax-corp/coil-lang) using [coil-sdl](https://github.com/ardax-corp/coil-sdl) for window/WSI. Package-native FFI (not coil-lang HostInvoke).
+Vulkan present path for [Coil](https://github.com/ardax-corp/coil-lang) using [coil-sdl](https://github.com/ardax-corp/coil-sdl) for window/WSI. Package-native FFI (`extern "vk"`). Not coil-lang HostInvoke. Not a full Vulkan binding.
+
+v1 creates an instance, picks a graphics+present queue, builds a swapchain from an SDL `VkSurfaceKHR`, and can **clear + present** a frame (or upload RGBA). Event polling stays on coil-sdl.
 
 ## Status
 
-Scaffold — implementation in progress.
+v1 — `init` / `available` / `from_window` / `clear_present` / `present_rgba`.
+
+## How it uses coil-sdl
+
+This package does **not** open windows. coil-sdl owns the window lifecycle:
+
+1. `sdl.create_vulkan(title, w, h)` — `SDL_WINDOW_VULKAN` (no SDL renderer)
+2. coil-vulkan reads `SDL_Vulkan_GetInstanceExtensions` and `SDL_Vulkan_CreateSurface` through coil-sdl's C ABI
+3. coil-vulkan owns `VkInstance` / device / swapchain / present
+4. `win.poll()` remains the event loop
+
+Blit windows (`sdl.create`) are not valid Vulkan surfaces.
+
+**coil-sdl pin:** consume a revision that includes Vulkan WSI (`create_vulkan`, `vulkan_ext_*`, `vulkan_create_surface`). See [docs/consume.md](docs/consume.md). Required WSI landed in coil-sdl after `9904b266` (PR that adds the hooks).
+
+## Requirements
+
+- coil-lang with finalizers (inherent `fn drop()`)
+- libffi
+- C11 toolchain
+- **Vulkan** headers + loader (`libvulkan-dev`, MoltenVK / Vulkan SDK, or MSYS2 `mingw-w64-x86_64-vulkan-devel`)
+- **coil-sdl** with Vulkan WSI, built (`libsdl`) and on `[ffi] search_paths`
+- SDL2 with Vulkan enabled (already required to build coil-sdl)
+
+### Display / GPU
+
+A real present needs:
+
+- A display (X11/Wayland, Cocoa, Win32) — SDL dummy **cannot** create a Vulkan window
+- A Vulkan ICD (GPU driver, MoltenVK, or lavapipe / `mesa-vulkan-drivers`)
+
+Without an ICD: native **compile** still succeeds if headers/loader are present. `available()` is false; `make smoke` and `make test` **skip** present and exit 0.
+
+macOS: MoltenVK if you want runtime; otherwise document-and-skip (CI does this). Windows: best-effort compile; runtime soft-skip is OK.
+
+## Quick start
+
+Sibling checkout (working consume path):
+
+```bash
+# next to this repo
+# git clone https://github.com/ardax-corp/coil-sdl.git
+# (WSI pin — see docs/consume.md)
+make -C ../coil-sdl
+make                    # native/libvk.{so,dylib,dll}
+make smoke              # C ABI; skips present without ICD
+make test               # coil harness (needs coil on PATH)
+```
+
+```coil
+use sdl::{create_vulkan};
+use vk::{init, from_window};
+
+init()?;
+let win = create_vulkan("hi", 640, 480)?;
+let ctx = from_window(win)?;
+ctx.clear_present(0, 0, 32, 255)?;
+```
+
+Run the demo (needs display + ICD locally; prints `skip:` in CI):
+
+```bash
+coil --allow-dload vk --allow-dload sdl examples/clear_loop.hy
+```
+
+## API pointers
+
+| Coil | Role |
+|------|------|
+| `init` / `shutdown` | loader bookkeeping |
+| `available()` | instance + ≥1 physical device |
+| `from_window(Window)` | instance / surface / device / swapchain |
+| `ctx.clear_present(r,g,b,a)` | clear swapchain image + present |
+| `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA + present |
+| `sdl` `poll` | events (`Quit` / keys / mouse) |
+
+See [docs/api.md](docs/api.md) and [docs/consume.md](docs/consume.md).
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
