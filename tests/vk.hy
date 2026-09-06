@@ -1,5 +1,4 @@
 use vk::{Context, VkError, init, shutdown, available, from_window, last_error};
-use sdl::{Window};
 
 fn must_unit(Result r) {
     match r {
@@ -39,8 +38,7 @@ test("init and available do not panic") {
 
 test("zero window is Invalid or Unavailable") {
     must_unit(init());
-    let win = new Window(0);
-    expect_unavailable_or_surface(from_window(win));
+    expect_unavailable_or_surface(from_window(0));
     shutdown();
 }
 

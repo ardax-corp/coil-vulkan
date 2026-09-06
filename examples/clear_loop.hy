@@ -36,7 +36,7 @@ fn main() {
             return;
         },
     };
-    let ctx_r = from_window(win);
+    let ctx_r = from_window(win.handle);
     let ctx = match ctx_r {
         Result::Ok(c) => c,
         Result::Err(_) => {

@@ -1,7 +1,5 @@
 // Userland Vulkan present — FFI shim over native/libvk. Window/WSI via coil-sdl.
 
-use sdl::{Window};
-
 extern "vk" {
     fn coil_vk_init() -> int;
     fn coil_vk_shutdown();
@@ -81,11 +79,11 @@ fn available() -> bool {
     return coil_vk_available() != 0;
 }
 
-fn from_window(Window win) -> Result<Context, VkError> {
-    if win.handle == 0 {
+fn from_window(int sdl_win) -> Result<Context, VkError> {
+    if sdl_win == 0 {
         raise VkError::Invalid;
     }
-    let h = coil_vk_context_from_sdl(win.handle);
+    let h = coil_vk_context_from_sdl(sdl_win);
     if h == 0 {
         let msg = coil_vk_last_error();
         if msg != "" {

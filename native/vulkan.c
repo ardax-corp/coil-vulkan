@@ -5,6 +5,12 @@
 #include <string.h>
 #include <vulkan/vulkan.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 #ifdef __APPLE__
 #ifndef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
 #define VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME "VK_KHR_portability_enumeration"
@@ -21,12 +27,87 @@
 #define COIL_VK_FRAMES 2
 #define COIL_VK_MAX_EXT 64
 
-extern int64_t coil_sdl_window_is_vulkan(int64_t win);
-extern int64_t coil_sdl_window_width(int64_t win);
-extern int64_t coil_sdl_window_height(int64_t win);
-extern int64_t coil_sdl_vulkan_ext_count(int64_t win);
-extern char *coil_sdl_vulkan_ext_at(int64_t win, int64_t index);
-extern int64_t coil_sdl_vulkan_create_surface(int64_t win, int64_t vk_instance);
+typedef int64_t (*coil_sdl_i_i)(int64_t);
+typedef int64_t (*coil_sdl_i_ii)(int64_t, int64_t);
+typedef char *(*coil_sdl_s_ii)(int64_t, int64_t);
+
+static void *g_sdl_lib;
+static coil_sdl_i_i p_window_is_vulkan;
+static coil_sdl_i_i p_window_width;
+static coil_sdl_i_i p_window_height;
+static coil_sdl_i_i p_vulkan_ext_count;
+static coil_sdl_s_ii p_vulkan_ext_at;
+static coil_sdl_i_ii p_vulkan_create_surface;
+
+static void set_err(const char *msg);
+
+#ifdef _WIN32
+static void *sdl_sym(const char *name) {
+    return (void *)GetProcAddress((HMODULE)g_sdl_lib, name);
+}
+#else
+static void *sdl_sym(const char *name) {
+    return dlsym(g_sdl_lib, name);
+}
+#endif
+
+static int load_sdl(void) {
+    if (g_sdl_lib) {
+        return 1;
+    }
+#ifdef _WIN32
+    const char *cands[] = {"libsdl.dll", "sdl.dll", NULL};
+    for (int i = 0; cands[i]; i++) {
+        g_sdl_lib = (void *)LoadLibraryA(cands[i]);
+        if (g_sdl_lib) {
+            break;
+        }
+    }
+#else
+    const char *cands[] = {"libsdl.so", "libsdl.dylib", NULL};
+    for (int i = 0; cands[i]; i++) {
+        g_sdl_lib = dlopen(cands[i], RTLD_NOW | RTLD_LOCAL);
+        if (g_sdl_lib) {
+            break;
+        }
+    }
+#endif
+    if (!g_sdl_lib) {
+        set_err("coil-sdl not loaded (need libsdl on the loader path)");
+        return 0;
+    }
+    p_window_is_vulkan = (coil_sdl_i_i)sdl_sym("coil_sdl_window_is_vulkan");
+    p_window_width = (coil_sdl_i_i)sdl_sym("coil_sdl_window_width");
+    p_window_height = (coil_sdl_i_i)sdl_sym("coil_sdl_window_height");
+    p_vulkan_ext_count = (coil_sdl_i_i)sdl_sym("coil_sdl_vulkan_ext_count");
+    p_vulkan_ext_at = (coil_sdl_s_ii)sdl_sym("coil_sdl_vulkan_ext_at");
+    p_vulkan_create_surface = (coil_sdl_i_ii)sdl_sym("coil_sdl_vulkan_create_surface");
+    if (!p_window_is_vulkan || !p_window_width || !p_window_height ||
+        !p_vulkan_ext_count || !p_vulkan_ext_at || !p_vulkan_create_surface) {
+        set_err("coil-sdl missing Vulkan WSI symbols (need WSI pin on main)");
+        return 0;
+    }
+    return 1;
+}
+
+static int64_t coil_sdl_window_is_vulkan(int64_t win) {
+    return p_window_is_vulkan(win);
+}
+static int64_t coil_sdl_window_width(int64_t win) {
+    return p_window_width(win);
+}
+static int64_t coil_sdl_window_height(int64_t win) {
+    return p_window_height(win);
+}
+static int64_t coil_sdl_vulkan_ext_count(int64_t win) {
+    return p_vulkan_ext_count(win);
+}
+static char *coil_sdl_vulkan_ext_at(int64_t win, int64_t index) {
+    return p_vulkan_ext_at(win, index);
+}
+static int64_t coil_sdl_vulkan_create_surface(int64_t win, int64_t vk_instance) {
+    return p_vulkan_create_surface(win, vk_instance);
+}
 
 typedef struct {
     VkInstance instance;
@@ -484,6 +565,9 @@ int64_t coil_vk_context_from_sdl(int64_t sdl_win) {
     }
     if (sdl_win == 0) {
         set_err("invalid sdl window");
+        return 0;
+    }
+    if (!load_sdl()) {
         return 0;
     }
     if (coil_sdl_window_is_vulkan(sdl_win) != 1) {

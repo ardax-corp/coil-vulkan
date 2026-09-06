@@ -7,8 +7,6 @@ on:
 
 env:
   CI: "true"
-  # WSI pin: coil-sdl commit with create_vulkan / surface hooks (update after merge).
-  COIL_SDL_REF: 240e3b5ab58a15d53a871e4abb003b5e6ec36bc6
 
 jobs:
   native:
@@ -27,24 +25,16 @@ jobs:
             windows: true
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: coil-vulkan
-
-      - uses: actions/checkout@v4
-        with:
-          repository: ardax-corp/coil-sdl
-          ref: ${{ env.COIL_SDL_REF }}
-          path: coil-sdl
 
       - name: Install deps (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libsdl2-dev libvulkan-dev mesa-vulkan-drivers
+          sudo apt-get install -y build-essential pkg-config libvulkan-dev mesa-vulkan-drivers
 
       - name: Install deps (macOS)
         if: matrix.os == 'macos-latest'
-        run: brew install sdl2 pkg-config molten-vk vulkan-headers || brew install sdl2 pkg-config
+        run: brew install molten-vk vulkan-headers || brew install vulkan-headers
 
       - name: Install deps (Windows)
         if: matrix.windows
@@ -55,29 +45,19 @@ jobs:
           install: >-
             base-devel
             mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-SDL2
             mingw-w64-x86_64-pkg-config
             mingw-w64-x86_64-vulkan-devel
             mingw-w64-x86_64-vulkan-loader
 
-      - name: Build coil-sdl + smoke (glibc / macOS)
+      - name: Build artifact + smoke (glibc / macOS)
         if: ${{ !matrix.windows }}
-        working-directory: coil-vulkan
-        env:
-          COIL_SDL_DIR: ${{ github.workspace }}/coil-sdl
-        run: |
-          make -C "$COIL_SDL_DIR" native
-          make smoke
+        run: make smoke
 
-      - name: Build coil-sdl + smoke (Windows gnu)
+      - name: Build artifact + smoke (Windows gnu)
         if: matrix.windows
         shell: msys2 {0}
-        working-directory: coil-vulkan
-        env:
-          COIL_SDL_DIR: ${{ github.workspace }}/coil-sdl
         run: |
           export PATH="$MINGW_PREFIX/bin:/usr/bin:$PATH"
-          make -C "$COIL_SDL_DIR" native
           make smoke
 
   test:
@@ -86,14 +66,6 @@ jobs:
     needs: native
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: coil-vulkan
-
-      - uses: actions/checkout@v4
-        with:
-          repository: ardax-corp/coil-sdl
-          ref: ${{ env.COIL_SDL_REF }}
-          path: coil-sdl
 
       - uses: actions/checkout@v4
         with:
@@ -103,7 +75,7 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libffi-dev build-essential pkg-config libsdl2-dev libvulkan-dev mesa-vulkan-drivers
+          sudo apt-get install -y libffi-dev build-essential pkg-config libvulkan-dev mesa-vulkan-drivers
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -111,18 +83,11 @@ jobs:
         run: cargo build --bin coil
         working-directory: coil-lang
 
-      - name: Build natives
-        working-directory: coil-vulkan
-        env:
-          COIL_SDL_DIR: ${{ github.workspace }}/coil-sdl
-        run: |
-          make -C "$COIL_SDL_DIR"
-          make
+      - name: Build native artifact
+        run: make
 
       - name: Test
-        working-directory: coil-vulkan
+        run: make test
         env:
           COIL: ${{ github.workspace }}/coil-lang/target/debug/coil
-          COIL_SDL_DIR: ${{ github.workspace }}/coil-sdl
           CI: "true"
-        run: make test
