@@ -13,6 +13,8 @@ extern "vk" {
     fn coil_vk_rgba_begin(int handle, int w, int h) -> int;
     fn coil_vk_rgba_push(int handle, int r, int g, int b, int a) -> int;
     fn coil_vk_rgba_finish(int handle) -> int;
+    fn coil_vk_draw_triangle(int handle) -> int;
+    fn coil_vk_draw_quad(int handle, int r, int g, int b, int a) -> int;
 }
 
 enum VkError {
@@ -175,6 +177,22 @@ impl Context {
             i = i + 4;
         }
         self.rgba_finish()?;
+        return ();
+    }
+
+    pub fn draw_triangle() -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_draw_triangle(self.handle))?;
+        return ();
+    }
+
+    pub fn draw_quad(int r, int g, int b, int a) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_draw_quad(self.handle, r, g, b, a))?;
         return ();
     }
 }
