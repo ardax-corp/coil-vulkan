@@ -102,4 +102,4 @@ git rev-parse 'HEAD^{tree}'
 
 Ubuntu runners typically have no presentable Vulkan window. Install `libvulkan-dev` (and optionally `mesa-vulkan-drivers`) so the **cdylib compiles**. Runtime smoke must soft-skip when `available()` is false or `create_vulkan` fails (dummy video driver). Do not fail the package matrix on missing GPU.
 
-CI after `make test` runs `make examples-ci` (`clear_loop` / `mandelbrot` / `triangle`) against a sibling coil-sdl checkout at the pin above. Soft-skip is exit 0. Native compile of this package still does not require coil-sdl headers.
+CI after `make test` runs `make examples-ci` (`clear_loop` / `mandelbrot` / `triangle`) when a sibling coil-sdl tree is present (pin above). Soft-skip is exit 0 (no ICD, dummy video, or missing sibling). GitHub Actions `GITHUB_TOKEN` cannot clone a **private** coil-sdl; set repo/org secret `COIL_CI_TOKEN` (classic PAT with `repo`) to check it out. Native compile of this package still does not require coil-sdl headers.

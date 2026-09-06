@@ -72,11 +72,17 @@ jobs:
           repository: ardax-corp/coil-lang
           path: coil-lang
 
+      # Private sibling: GITHUB_TOKEN cannot read other private repos.
+      # Optional org/repo secret COIL_CI_TOKEN (repo scope) unlocks it.
       - uses: actions/checkout@v4
+        id: coil-sdl
+        continue-on-error: true
         with:
           repository: ardax-corp/coil-sdl
           ref: 8a14390188164bdf7cb6a48b62e1563d3b0aa72e
           path: coil-sdl
+          token: ${{ secrets.COIL_CI_TOKEN || github.token }}
+          persist-credentials: false
 
       - name: Install deps
         run: |
@@ -91,7 +97,12 @@ jobs:
 
       - name: Build native artifact
         run: |
-          make -C coil-sdl
+          if [ -f coil-sdl/Makefile ]; then
+            make -C coil-sdl
+          else
+            echo "skip: coil-sdl checkout unavailable (private repo / no COIL_CI_TOKEN)"
+            rm -rf coil-sdl
+          fi
           make
 
       - name: Test
@@ -101,6 +112,7 @@ jobs:
           CI: "true"
 
       - name: Examples (CI / soft-skip)
+        if: hashFiles('coil-sdl/src/sdl.hy') != ''
         run: make examples-ci
         env:
           COIL: ${{ github.workspace }}/coil-lang/target/debug/coil

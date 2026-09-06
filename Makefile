@@ -44,29 +44,22 @@ write-lock: native
 test: write-lock
 	CI=true $(COIL) test --allow-dload vk --ffi-search-path native
 
-# Soft-skip demos: CI / missing ICD already exits 0 (see examples/).
+# Soft-skip demos: one shell so `exit 0` actually stops the target.
 examples-ci: write-lock
-	@if [ ! -d "$(COIL_SDL)/src" ]; then echo "skip: no sibling coil-sdl at $(COIL_SDL)"; exit 0; fi
-	@if [ ! -f "$(COIL_SDL)/native/libsdl.so" ] && [ ! -f "$(COIL_SDL)/native/libsdl.dylib" ] && [ ! -f "$(COIL_SDL)/native/libsdl.dll" ]; then \
-	  echo "skip: coil-sdl native lib missing (make -C $(COIL_SDL))"; exit 0; fi
-	CI=true SDL_VIDEODRIVER=dummy \
-	  LD_LIBRARY_PATH="$(COIL_SDL)/native:native:$${LD_LIBRARY_PATH}" \
-	  $(COIL) --allow-dload vk --allow-dload sdl \
-	  --ffi-search-path native --ffi-search-path "$(COIL_SDL)/native" \
-	  --root src --root "$(COIL_SDL)/src" \
-	  examples/clear_loop.hy
-	CI=true SDL_VIDEODRIVER=dummy \
-	  LD_LIBRARY_PATH="$(COIL_SDL)/native:native:$${LD_LIBRARY_PATH}" \
-	  $(COIL) --allow-dload vk --allow-dload sdl \
-	  --ffi-search-path native --ffi-search-path "$(COIL_SDL)/native" \
-	  --root src --root "$(COIL_SDL)/src" \
-	  examples/mandelbrot.hy
-	CI=true SDL_VIDEODRIVER=dummy \
-	  LD_LIBRARY_PATH="$(COIL_SDL)/native:native:$${LD_LIBRARY_PATH}" \
-	  $(COIL) --allow-dload vk --allow-dload sdl \
-	  --ffi-search-path native --ffi-search-path "$(COIL_SDL)/native" \
-	  --root src --root "$(COIL_SDL)/src" \
-	  examples/triangle.hy
+	@if [ ! -d "$(COIL_SDL)/src" ]; then echo "skip: no sibling coil-sdl at $(COIL_SDL)"; exit 0; fi; \
+	if [ ! -f "$(COIL_SDL)/native/libsdl.so" ] && [ ! -f "$(COIL_SDL)/native/libsdl.dylib" ] && [ ! -f "$(COIL_SDL)/native/libsdl.dll" ]; then \
+	  echo "skip: coil-sdl native lib missing (make -C $(COIL_SDL))"; exit 0; fi; \
+	run() { \
+	  CI=true SDL_VIDEODRIVER=dummy \
+	    LD_LIBRARY_PATH="$(COIL_SDL)/native:native:$${LD_LIBRARY_PATH}" \
+	    $(COIL) --allow-dload vk --allow-dload sdl \
+	    --ffi-search-path native --ffi-search-path "$(COIL_SDL)/native" \
+	    --root src --root "$(COIL_SDL)/src" \
+	    "$$1"; \
+	}; \
+	run examples/clear_loop.hy; \
+	run examples/mandelbrot.hy; \
+	run examples/triangle.hy
 
 clean:
 	$(MAKE) -C native clean
