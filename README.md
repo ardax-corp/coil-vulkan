@@ -80,12 +80,12 @@ coil --allow-dload vk --allow-dload sdl examples/triangle.hy
 
 Demos print avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`) and quit on Quit / Esc. `COIL_VK_FRAMES` / `COIL_VK_SECONDS` cap the run. Locally, mandelbrot/triangle call `ctx.set_vsync(false)` (prefer IMMEDIATE, then MAILBOX, then FIFO) so FPS is not capped; CI leaves the default (MAILBOX then FIFO). The triangle demo draws through a render-pass pipeline (embedded SPIR-V), not `clear_present` / `present_rgba`.
 
-The Mandelbrot demo **skips `fill_mandel` when zoom/center is unchanged** (and can skip to every Nth frame) but **presents every frame** from the last RGBA buffer. Same knobs as coil-sdl, with a `COIL_VK_` prefix:
+The Mandelbrot demo **skips `fill_mandel` when zoom/center is unchanged** (default `COIL_VK_MANDEL_HOLD=3`, matching coil-sdl) but **presents every frame** from the last RGBA buffer. Same knobs as coil-sdl, with a `COIL_VK_` prefix:
 
 | Env | Default | Role |
 |-----|---------|------|
 | `COIL_VK_MANDEL_EVERY` | `1` | recompute cadence (`0` = fill once then reuse) |
-| `COIL_VK_MANDEL_HOLD` | `2` | hold the same view for N presents (`0` = static) |
+| `COIL_VK_MANDEL_HOLD` | `3` | hold the same view for N presents (`0` = static) |
 
 ## API pointers
 
