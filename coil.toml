@@ -1,0 +1,12 @@
+[package]
+name = "vk"
+version = "0.1.0"
+
+[module]
+roots = ["./src", "../coil-sdl/src"]
+
+[ffi]
+search_paths = ["./native"]
+
+[dependencies]
+sdl = { git = "https://github.com/ardax-corp/coil-sdl.git" }
