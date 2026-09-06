@@ -1,0 +1,47 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vulkan.h"
+
+static void fail(const char *msg) {
+    char *err = coil_vk_last_error();
+    fprintf(stderr, "%s: %s\n", msg, err ? err : "");
+    free(err);
+    exit(1);
+}
+
+int main(void) {
+    if (coil_vk_init() != 0) {
+        fail("init");
+    }
+
+    int64_t avail = coil_vk_available();
+    printf("available=%lld\n", (long long)avail);
+    if (!avail) {
+        char *err = coil_vk_last_error();
+        printf("skip: no vulkan icd/device (%s)\n", err ? err : "");
+        free(err);
+        if (coil_vk_context_from_sdl(0) != 0) {
+            fail("invalid window should fail");
+        }
+        coil_vk_shutdown();
+        printf("ok\n");
+        return 0;
+    }
+
+    if (coil_vk_context_from_sdl(0) != 0) {
+        fail("invalid window should fail");
+    }
+    if (coil_vk_clear_present(0, 0, 0, 0, 255) != COIL_VK_ERR_INVALID) {
+        fail("clear 0");
+    }
+    if (coil_vk_width(0) != COIL_VK_ERR_INVALID) {
+        fail("width 0");
+    }
+
+    coil_vk_shutdown();
+    printf("ok\n");
+    return 0;
+}
