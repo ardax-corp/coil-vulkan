@@ -8,6 +8,7 @@ Native instance / device / swapchain / present lives in this package's `native/`
 
 ```coil
 enum VkError { Init, Instance, Device, Surface, Swapchain, Present, Invalid, Unavailable }
+enum PresentMode { Immediate, Mailbox, Fifo }
 
 class Context { handle: int }
 ```
@@ -36,6 +37,9 @@ Handles are opaque native pointers cast to `int`. `Context` runs `coil_vk_contex
 | `rgba_begin` / `rgba_push` / `rgba_finish` | Incremental fill, then present |
 | `draw_triangle()` | Hard-coded RGB triangle + present |
 | `draw_quad(r,g,b,a)` | Fullscreen colored quad (0–255) + present |
+| `present_mode()` | Mode last chosen for the swapchain |
+| `set_present_mode(PresentMode)` | Prefer Immediate / Mailbox / Fifo (FIFO fallback) and recreate |
+| `set_vsync(bool)` | `true` → FIFO; `false` → IMMEDIATE then MAILBOX then FIFO; recreates |
 
 `present_rgba` walks `Vec<byte>` through `rgba_push` (Coil FFI cannot pass packed byte arrays). Native copies into a host-visible staging buffer, then into an `R8G8B8A8` image and **blits** to the swapchain (scale + format convert). If blit is unavailable, it copies 1:1 (swizzle to BGRA when needed) and clears the leftover region black.
 
@@ -44,6 +48,8 @@ C callers can use `coil_vk_present_rgba(ctx, int64_t *components, n, w, h)` (one
 `clear_present` / `present_rgba` use transfer commands. `draw_triangle` / `draw_quad` use a render pass and an embedded SPIR-V graphics pipeline (`gl_VertexIndex`, no vertex buffer; quad color is a push constant). The surface must support `TRANSFER_DST` (clear/rgba) and `COLOR_ATTACHMENT` (draw). Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain, image views, and framebuffers.
 
 A `0×0` surface extent (minimized window, or some WSI) is **not** turned into a swapchain. Present returns `Swapchain` and leaves the context intact — retry after the window has a nonzero size. Failed acquire / begin / submit does not leave a frame fence unsignaled (that would deadlock the next `WaitForFences`).
+
+Default present-mode pick is MAILBOX then FIFO (same as before this API). `set_vsync` / `set_present_mode` rebuild the swapchain through the same recreate path as resize / `OUT_OF_DATE`. FIFO is always the last fallback. C ABI: `coil_vk_set_vsync`, `coil_vk_set_present_mode` (`0` Immediate / `1` Mailbox / `2` Fifo), `coil_vk_present_mode`.
 
 ## Errors
 
