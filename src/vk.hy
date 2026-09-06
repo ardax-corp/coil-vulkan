@@ -1,0 +1,156 @@
+// Userland Vulkan present — FFI shim over native/libvk. Window/WSI via coil-sdl.
+
+extern "vk" {
+    fn coil_vk_init() -> int;
+    fn coil_vk_shutdown();
+    fn coil_vk_last_error() -> string;
+    fn coil_vk_available() -> int;
+    fn coil_vk_context_from_sdl(int sdl_win) -> int;
+    fn coil_vk_context_free(int handle);
+    fn coil_vk_width(int handle) -> int;
+    fn coil_vk_height(int handle) -> int;
+    fn coil_vk_clear_present(int handle, int r, int g, int b, int a) -> int;
+    fn coil_vk_rgba_begin(int handle, int w, int h) -> int;
+    fn coil_vk_rgba_push(int handle, int r, int g, int b, int a) -> int;
+    fn coil_vk_rgba_finish(int handle) -> int;
+}
+
+enum VkError {
+    Init,
+    Instance,
+    Device,
+    Surface,
+    Swapchain,
+    Present,
+    Invalid,
+    Unavailable,
+}
+
+class Context {
+    pub handle: int,
+}
+
+fn err_from_code(int code) -> VkError {
+    if code == -1 {
+        return VkError::Init;
+    }
+    if code == -2 {
+        return VkError::Instance;
+    }
+    if code == -3 {
+        return VkError::Device;
+    }
+    if code == -4 {
+        return VkError::Surface;
+    }
+    if code == -5 {
+        return VkError::Swapchain;
+    }
+    if code == -6 {
+        return VkError::Present;
+    }
+    if code == -8 {
+        return VkError::Unavailable;
+    }
+    return VkError::Invalid;
+}
+
+fn check_rc(int rc) -> Result<(), VkError> {
+    if rc < 0 {
+        raise err_from_code(rc);
+    }
+    return ();
+}
+
+fn last_error() -> string {
+    return coil_vk_last_error();
+}
+
+fn init() -> Result<(), VkError> {
+    check_rc(coil_vk_init())?;
+    return ();
+}
+
+fn shutdown() {
+    coil_vk_shutdown();
+}
+
+fn available() -> bool {
+    return coil_vk_available() != 0;
+}
+
+fn from_window(int sdl_win) -> Result<Context, VkError> {
+    if sdl_win == 0 {
+        raise VkError::Invalid;
+    }
+    let h = coil_vk_context_from_sdl(sdl_win);
+    if h == 0 {
+        let msg = coil_vk_last_error();
+        if msg != "" {
+            raise VkError::Unavailable;
+        }
+        raise VkError::Surface;
+    }
+    return new Context(h);
+}
+
+impl Context {
+    fn drop() {
+        if self.handle != 0 {
+            coil_vk_context_free(self.handle);
+            self.handle = 0;
+        }
+    }
+
+    pub fn width() -> Result<int, VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let w = coil_vk_width(self.handle);
+        if w < 0 {
+            raise err_from_code(w);
+        }
+        return w;
+    }
+
+    pub fn height() -> Result<int, VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let h = coil_vk_height(self.handle);
+        if h < 0 {
+            raise err_from_code(h);
+        }
+        return h;
+    }
+
+    pub fn clear_present(int r, int g, int b, int a) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_clear_present(self.handle, r, g, b, a))?;
+        return ();
+    }
+
+    pub fn present_rgba(Vec<byte> pixels, int w, int h) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        let n = pixels.len();
+        if n != w * h * 4 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_rgba_begin(self.handle, w, h))?;
+        let i = 0;
+        while i < n {
+            let r = pixels[i] as int;
+            let g = pixels[i + 1] as int;
+            let b = pixels[i + 2] as int;
+            let a = pixels[i + 3] as int;
+            check_rc(coil_vk_rgba_push(self.handle, r, g, b, a))?;
+            i = i + 4;
+        }
+        check_rc(coil_vk_rgba_finish(self.handle))?;
+        return ();
+    }
+}

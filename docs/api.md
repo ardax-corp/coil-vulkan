@@ -1,0 +1,58 @@
+# API
+
+Module: `use vk::{…};` (package name `vk` from `coil.toml`). Window types come from `use sdl::{…}`.
+
+Native instance / device / swapchain / present lives in this package's `native/` tree. It is not a coil-lang HostInvoke and not a complete Vulkan binding.
+
+## Types
+
+```coil
+enum VkError { Init, Instance, Device, Surface, Swapchain, Present, Invalid, Unavailable }
+
+class Context { handle: int }
+```
+
+Handles are opaque native pointers cast to `int`. `Context` runs `coil_vk_context_free` from inherent `fn drop()`. Destroy the context before the SDL window.
+
+## Functions
+
+| Function | Description |
+|----------|-------------|
+| `init()` | Bookkeeping (idempotent) |
+| `shutdown()` | Clear package state |
+| `available()` | Loader works and ≥1 physical device exists |
+| `from_window(int)` | Build a present context from `sdl.create_vulkan` (`win.handle`) |
+| `last_error()` | Last native error string |
+
+`Window` must be a Vulkan SDL window (`create_vulkan`). Blit windows return `Unavailable` / `Surface`.
+
+`Context`:
+
+| Method | Description |
+|--------|-------------|
+| `width` / `height` | Swapchain extent |
+| `clear_present(r,g,b,a)` | Clear (0–255) + present |
+| `present_rgba(Vec<byte>, w, h)` | Upload `w×h×4` RGBA + present |
+
+`present_rgba` walks `Vec<byte>` through `coil_vk_rgba_push` (Coil FFI cannot pass packed byte arrays). Native swizzles to BGRA when the swapchain format requires it. If the buffer is smaller than the swapchain, the rest is cleared black.
+
+Present uses `vkCmdClearColorImage` / `vkCmdCopyBufferToImage` (no graphics pipeline). Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain.
+
+## Errors
+
+| Variant | When |
+|---------|------|
+| `Init` | Reserved |
+| `Instance` | `vkCreateInstance` failed |
+| `Device` | Device create / queue pick failed |
+| `Surface` | SDL surface create failed |
+| `Swapchain` | Swapchain create failed |
+| `Present` | Acquire / submit / present / upload failed |
+| `Invalid` | Bad handle, size, or buffer length |
+| `Unavailable` | No ICD, no present-capable device, or non-Vulkan window |
+
+When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure.
+
+## C ABI (FFI)
+
+Declared in `extern "vk"` inside `vk.hy` (`coil_vk_*`). Loading needs `--allow-dload vk` **and** `--allow-dload sdl` (the cdylib links coil-sdl WSI). Pin both native sha256 values in `coil.lock` (see [consume.md](consume.md)).
