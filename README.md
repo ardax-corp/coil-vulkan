@@ -88,7 +88,7 @@ Demos print avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`) and quit on Quit / Es
 | `available()` | instance + ≥1 physical device |
 | `from_window(win.handle)` | instance / surface / device / swapchain |
 | `ctx.clear_present(r,g,b,a)` | clear swapchain image + present |
-| `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA + present |
+| `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA in one `rgba_push_n` + present |
 | `ctx.draw_triangle()` | RGB triangle (embedded SPIR-V) + present |
 | `ctx.draw_quad(r,g,b,a)` | fullscreen colored quad + present |
 | `ctx.set_vsync(bool)` | off → IMMEDIATE/MAILBOX/FIFO; on → FIFO (recreates swapchain) |

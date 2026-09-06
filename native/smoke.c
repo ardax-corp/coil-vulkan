@@ -55,6 +55,9 @@ int main(void) {
     if (coil_vk_present_rgba(0, NULL, 0, 4, 4) != COIL_VK_ERR_INVALID) {
         fail("present_rgba 0");
     }
+    if (coil_vk_rgba_push_n(0, NULL, 0) != COIL_VK_ERR_INVALID) {
+        fail("rgba_push_n 0");
+    }
     if (coil_vk_set_present_mode(0, 2) != COIL_VK_ERR_INVALID) {
         fail("set_present_mode 0");
     }
