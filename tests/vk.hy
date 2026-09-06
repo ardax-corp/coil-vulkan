@@ -63,6 +63,9 @@ test("wrong rgba length is Invalid") {
     let px: Vec<byte> = Vec::new();
     px.push(1 as byte);
     expect_invalid_unit(ctx.present_rgba(px, 4, 4));
+    expect_invalid_unit(ctx.rgba_begin(4, 4));
+    expect_invalid_unit(ctx.rgba_push(0, 0, 0, 255));
+    expect_invalid_unit(ctx.rgba_finish());
     ctx.drop();
     shutdown();
 }

@@ -40,6 +40,15 @@ int main(void) {
     if (coil_vk_width(0) != COIL_VK_ERR_INVALID) {
         fail("width 0");
     }
+    if (coil_vk_rgba_begin(0, 4, 4) != COIL_VK_ERR_INVALID) {
+        fail("rgba_begin 0");
+    }
+    if (coil_vk_rgba_finish(0) != COIL_VK_ERR_INVALID) {
+        fail("rgba_finish 0");
+    }
+    if (coil_vk_present_rgba(0, NULL, 0, 4, 4) != COIL_VK_ERR_INVALID) {
+        fail("present_rgba 0");
+    }
 
     coil_vk_shutdown();
     printf("ok\n");

@@ -132,6 +132,30 @@ impl Context {
         return ();
     }
 
+    pub fn rgba_begin(int w, int h) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_rgba_begin(self.handle, w, h))?;
+        return ();
+    }
+
+    pub fn rgba_push(int r, int g, int b, int a) -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_rgba_push(self.handle, r, g, b, a))?;
+        return ();
+    }
+
+    pub fn rgba_finish() -> Result<(), VkError> {
+        if self.handle == 0 {
+            raise VkError::Invalid;
+        }
+        check_rc(coil_vk_rgba_finish(self.handle))?;
+        return ();
+    }
+
     pub fn present_rgba(Vec<byte> pixels, int w, int h) -> Result<(), VkError> {
         if self.handle == 0 {
             raise VkError::Invalid;
@@ -140,17 +164,17 @@ impl Context {
         if n != w * h * 4 {
             raise VkError::Invalid;
         }
-        check_rc(coil_vk_rgba_begin(self.handle, w, h))?;
+        self.rgba_begin(w, h)?;
         let i = 0;
         while i < n {
             let r = pixels[i] as int;
             let g = pixels[i + 1] as int;
             let b = pixels[i + 2] as int;
             let a = pixels[i + 3] as int;
-            check_rc(coil_vk_rgba_push(self.handle, r, g, b, a))?;
+            self.rgba_push(r, g, b, a)?;
             i = i + 4;
         }
-        check_rc(coil_vk_rgba_finish(self.handle))?;
+        self.rgba_finish()?;
         return ();
     }
 }

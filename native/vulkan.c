@@ -137,6 +137,12 @@ typedef struct {
     size_t stage_len;
     int stage_w;
     int stage_h;
+    VkImage tex;
+    VkDeviceMemory tex_mem;
+    uint32_t tex_w;
+    uint32_t tex_h;
+    int can_blit;
+    VkFilter blit_filter;
     int64_t sdl_win;
 } CoilVkCtx;
 
@@ -272,6 +278,19 @@ static void destroy_swapchain(CoilVkCtx *c) {
     }
 }
 
+static void destroy_tex(CoilVkCtx *c) {
+    if (c->tex && c->device) {
+        vkDestroyImage(c->device, c->tex, NULL);
+        c->tex = VK_NULL_HANDLE;
+    }
+    if (c->tex_mem && c->device) {
+        vkFreeMemory(c->device, c->tex_mem, NULL);
+        c->tex_mem = VK_NULL_HANDLE;
+    }
+    c->tex_w = 0;
+    c->tex_h = 0;
+}
+
 static void destroy_staging(CoilVkCtx *c) {
     if (c->staging_map && c->device) {
         vkUnmapMemory(c->device, c->staging_mem);
@@ -296,6 +315,7 @@ static void destroy_ctx(CoilVkCtx *c) {
         vkDeviceWaitIdle(c->device);
     }
     destroy_staging(c);
+    destroy_tex(c);
     destroy_swapchain(c);
     for (int i = 0; i < COIL_VK_FRAMES; i++) {
         if (c->device && c->fences[i]) {
@@ -371,6 +391,78 @@ static int ensure_staging(CoilVkCtx *c, size_t bytes) {
     }
     c->staging_size = bytes;
     return COIL_VK_OK;
+}
+
+static int ensure_tex(CoilVkCtx *c, uint32_t w, uint32_t h) {
+    if (c->tex && c->tex_w == w && c->tex_h == h) {
+        return COIL_VK_OK;
+    }
+    destroy_tex(c);
+    VkImageCreateInfo ii = {0};
+    ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ii.imageType = VK_IMAGE_TYPE_2D;
+    ii.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ii.extent.width = w;
+    ii.extent.height = h;
+    ii.extent.depth = 1;
+    ii.mipLevels = 1;
+    ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT;
+    ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkResult r = vkCreateImage(c->device, &ii, NULL, &c->tex);
+    if (r != VK_SUCCESS) {
+        set_err_vk("CreateImage", r);
+        return COIL_VK_ERR_PRESENT;
+    }
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(c->device, c->tex, &req);
+    uint32_t idx = find_memory(c->phys, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (idx == UINT32_MAX) {
+        idx = find_memory(c->phys, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    }
+    if (idx == UINT32_MAX) {
+        set_err("no image memory");
+        destroy_tex(c);
+        return COIL_VK_ERR_PRESENT;
+    }
+    VkMemoryAllocateInfo ai = {0};
+    ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = idx;
+    r = vkAllocateMemory(c->device, &ai, NULL, &c->tex_mem);
+    if (r != VK_SUCCESS) {
+        set_err_vk("AllocateImageMemory", r);
+        destroy_tex(c);
+        return COIL_VK_ERR_PRESENT;
+    }
+    r = vkBindImageMemory(c->device, c->tex, c->tex_mem, 0);
+    if (r != VK_SUCCESS) {
+        set_err_vk("BindImageMemory", r);
+        destroy_tex(c);
+        return COIL_VK_ERR_PRESENT;
+    }
+    c->tex_w = w;
+    c->tex_h = h;
+    return COIL_VK_OK;
+}
+
+static void refresh_blit_caps(CoilVkCtx *c) {
+    c->can_blit = 0;
+    c->blit_filter = VK_FILTER_NEAREST;
+    VkFormatProperties srcp;
+    VkFormatProperties dstp;
+    vkGetPhysicalDeviceFormatProperties(c->phys, VK_FORMAT_R8G8B8A8_UNORM, &srcp);
+    vkGetPhysicalDeviceFormatProperties(c->phys, c->format, &dstp);
+    if ((srcp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
+        (dstp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+        c->can_blit = 1;
+        if (srcp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) {
+            c->blit_filter = VK_FILTER_LINEAR;
+        }
+    }
 }
 
 static int create_swapchain(CoilVkCtx *c) {
@@ -462,6 +554,10 @@ static int create_swapchain(CoilVkCtx *c) {
     sci.imageColorSpace = c->color_space;
     sci.imageExtent = c->extent;
     sci.imageArrayLayers = 1;
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        set_err("surface lacks TRANSFER_DST (clear/rgba present)");
+        return COIL_VK_ERR_SWAPCHAIN;
+    }
     sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = caps.currentTransform;
@@ -491,6 +587,7 @@ static int create_swapchain(CoilVkCtx *c) {
         return COIL_VK_ERR_SWAPCHAIN;
     }
     vkGetSwapchainImagesKHR(c->device, c->swapchain, &c->image_count, c->images);
+    refresh_blit_caps(c);
     return COIL_VK_OK;
 }
 
@@ -941,6 +1038,187 @@ int64_t coil_vk_rgba_push(int64_t handle, int64_t r, int64_t g, int64_t b, int64
     return COIL_VK_OK;
 }
 
+static void pack_rgba_row(uint8_t *dst, const uint8_t *src, uint32_t copy_w, int swizzle_bgra) {
+    for (uint32_t x = 0; x < copy_w; x++) {
+        const uint8_t *s = src + (size_t)x * 4u;
+        uint8_t *p = dst + (size_t)x * 4u;
+        if (swizzle_bgra) {
+            p[0] = s[2];
+            p[1] = s[1];
+            p[2] = s[0];
+            p[3] = s[3];
+        } else {
+            memcpy(p, s, 4);
+        }
+    }
+}
+
+static int present_rgba_bytes(CoilVkCtx *c, const uint8_t *pixels, uint32_t w, uint32_t h) {
+    size_t bytes = (size_t)w * (size_t)h * 4u;
+    int rc = ensure_staging(c, bytes ? bytes : 4);
+    if (rc != COIL_VK_OK) {
+        return rc;
+    }
+
+    int use_blit = c->can_blit;
+    if (use_blit) {
+        rc = ensure_tex(c, w, h);
+        if (rc != COIL_VK_OK) {
+            use_blit = 0;
+        }
+    }
+
+    uint8_t *dst = (uint8_t *)c->staging_map;
+    if (use_blit) {
+        memcpy(dst, pixels, bytes);
+    } else {
+        uint32_t copy_w = w;
+        uint32_t copy_h = h;
+        if (copy_w > c->extent.width) {
+            copy_w = c->extent.width;
+        }
+        if (copy_h > c->extent.height) {
+            copy_h = c->extent.height;
+        }
+        int bgra = c->format == VK_FORMAT_B8G8R8A8_UNORM || c->format == VK_FORMAT_B8G8R8A8_SRGB;
+        for (uint32_t y = 0; y < copy_h; y++) {
+            pack_rgba_row(dst + (size_t)y * copy_w * 4u, pixels + (size_t)y * w * 4u, copy_w, bgra);
+        }
+    }
+
+    uint32_t idx = 0;
+    uint32_t frame = 0;
+    rc = acquire_begin(c, &idx, &frame);
+    if (rc != COIL_VK_OK) {
+        return rc;
+    }
+    VkImage swap = c->images[idx];
+    VkCommandBuffer cmd = c->cmd[frame];
+
+    if (use_blit) {
+        barrier_image(
+            cmd,
+            c->tex,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+        VkBufferImageCopy region = {0};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent.width = w;
+        region.imageExtent.height = h;
+        region.imageExtent.depth = 1;
+        vkCmdCopyBufferToImage(cmd, c->staging, c->tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier_image(
+            cmd,
+            c->tex,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+        barrier_image(
+            cmd,
+            swap,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+        VkImageBlit blit = {0};
+        blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.srcSubresource.layerCount = 1;
+        blit.srcOffsets[1].x = (int32_t)w;
+        blit.srcOffsets[1].y = (int32_t)h;
+        blit.srcOffsets[1].z = 1;
+        blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        blit.dstSubresource.layerCount = 1;
+        blit.dstOffsets[1].x = (int32_t)c->extent.width;
+        blit.dstOffsets[1].y = (int32_t)c->extent.height;
+        blit.dstOffsets[1].z = 1;
+        vkCmdBlitImage(
+            cmd,
+            c->tex,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            swap,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1,
+            &blit,
+            c->blit_filter
+        );
+        barrier_image(
+            cmd,
+            swap,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            0,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
+        );
+    } else {
+        uint32_t copy_w = w;
+        uint32_t copy_h = h;
+        if (copy_w > c->extent.width) {
+            copy_w = c->extent.width;
+        }
+        if (copy_h > c->extent.height) {
+            copy_h = c->extent.height;
+        }
+        barrier_image(
+            cmd,
+            swap,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT
+        );
+        if (copy_w < c->extent.width || copy_h < c->extent.height) {
+            VkClearColorValue color;
+            memset(&color, 0, sizeof(color));
+            VkImageSubresourceRange range = {0};
+            range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            range.levelCount = 1;
+            range.layerCount = 1;
+            vkCmdClearColorImage(cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &range);
+        }
+        VkBufferImageCopy region = {0};
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.layerCount = 1;
+        region.imageExtent.width = copy_w;
+        region.imageExtent.height = copy_h;
+        region.imageExtent.depth = 1;
+        vkCmdCopyBufferToImage(cmd, c->staging, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier_image(
+            cmd,
+            swap,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_WRITE_BIT,
+            0,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
+        );
+    }
+
+    VkResult vr = vkEndCommandBuffer(cmd);
+    if (vr != VK_SUCCESS) {
+        set_err_vk("EndCommandBuffer", vr);
+        return COIL_VK_ERR_PRESENT;
+    }
+    return present_image(c, idx, frame);
+}
+
 int64_t coil_vk_rgba_finish(int64_t handle) {
     CoilVkCtx *c = as_ctx(handle);
     if (!c || !c->stage) {
@@ -952,90 +1230,33 @@ int64_t coil_vk_rgba_finish(int64_t handle) {
         set_err("rgba incomplete");
         return COIL_VK_ERR_INVALID;
     }
-    uint32_t copy_w = (uint32_t)c->stage_w;
-    uint32_t copy_h = (uint32_t)c->stage_h;
-    if (copy_w > c->extent.width) {
-        copy_w = c->extent.width;
-    }
-    if (copy_h > c->extent.height) {
-        copy_h = c->extent.height;
-    }
-    size_t bytes = (size_t)copy_w * (size_t)copy_h * 4u;
-    int rc = ensure_staging(c, bytes ? bytes : 4);
-    if (rc != COIL_VK_OK) {
-        return rc;
-    }
-    uint8_t *dst = (uint8_t *)c->staging_map;
-    int bgra = c->format == VK_FORMAT_B8G8R8A8_UNORM || c->format == VK_FORMAT_B8G8R8A8_SRGB;
-    for (uint32_t y = 0; y < copy_h; y++) {
-        for (uint32_t x = 0; x < copy_w; x++) {
-            const uint8_t *src = c->stage + ((size_t)y * (size_t)c->stage_w + x) * 4u;
-            uint8_t *p = dst + ((size_t)y * copy_w + x) * 4u;
-            if (bgra) {
-                p[0] = src[2];
-                p[1] = src[1];
-                p[2] = src[0];
-                p[3] = src[3];
-            } else {
-                memcpy(p, src, 4);
-            }
-        }
-    }
+    return present_rgba_bytes(c, c->stage, (uint32_t)c->stage_w, (uint32_t)c->stage_h);
+}
 
-    uint32_t idx = 0;
-    uint32_t frame = 0;
-    rc = acquire_begin(c, &idx, &frame);
-    if (rc != COIL_VK_OK) {
-        return rc;
+int64_t coil_vk_present_rgba(int64_t handle, const int64_t *pixels, int64_t n, int64_t w, int64_t h) {
+    CoilVkCtx *c = as_ctx(handle);
+    if (!c) {
+        return COIL_VK_ERR_INVALID;
     }
-    VkImage img = c->images[idx];
-    barrier_image(
-        c->cmd[frame],
-        img,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        0,
-        VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT
-    );
-    if (copy_w < c->extent.width || copy_h < c->extent.height) {
-        VkClearColorValue color;
-        memset(&color, 0, sizeof(color));
-        VkImageSubresourceRange range = {0};
-        range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        range.levelCount = 1;
-        range.layerCount = 1;
-        vkCmdClearColorImage(c->cmd[frame], img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &range);
+    if (!pixels || w <= 0 || h <= 0 || w > 16384 || h > 16384 || n < w * h * 4) {
+        set_err("invalid rgba buffer");
+        return COIL_VK_ERR_INVALID;
     }
-    VkBufferImageCopy region = {0};
-    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    region.imageSubresource.layerCount = 1;
-    region.imageExtent.width = copy_w;
-    region.imageExtent.height = copy_h;
-    region.imageExtent.depth = 1;
-    vkCmdCopyBufferToImage(
-        c->cmd[frame],
-        c->staging,
-        img,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1,
-        &region
-    );
-    barrier_image(
-        c->cmd[frame],
-        img,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_ACCESS_TRANSFER_WRITE_BIT,
-        0,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT
-    );
-    VkResult vr = vkEndCommandBuffer(c->cmd[frame]);
-    if (vr != VK_SUCCESS) {
-        set_err_vk("EndCommandBuffer", vr);
-        return COIL_VK_ERR_PRESENT;
+    size_t need = (size_t)w * (size_t)h * 4u;
+    if (c->stage_cap < need) {
+        uint8_t *next = (uint8_t *)realloc(c->stage, need);
+        if (!next) {
+            set_err("oom");
+            return COIL_VK_ERR_PRESENT;
+        }
+        c->stage = next;
+        c->stage_cap = need;
     }
-    return present_image(c, idx, frame);
+    for (size_t i = 0; i < need; i++) {
+        c->stage[i] = (uint8_t)clamp_u8(pixels[i]);
+    }
+    c->stage_len = need;
+    c->stage_w = (int)w;
+    c->stage_h = (int)h;
+    return present_rgba_bytes(c, c->stage, (uint32_t)w, (uint32_t)h);
 }

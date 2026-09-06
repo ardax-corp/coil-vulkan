@@ -26,3 +26,4 @@ int64_t coil_vk_clear_present(int64_t ctx, int64_t r, int64_t g, int64_t b, int6
 int64_t coil_vk_rgba_begin(int64_t ctx, int64_t w, int64_t h);
 int64_t coil_vk_rgba_push(int64_t ctx, int64_t r, int64_t g, int64_t b, int64_t a);
 int64_t coil_vk_rgba_finish(int64_t ctx);
+int64_t coil_vk_present_rgba(int64_t ctx, const int64_t *pixels, int64_t n, int64_t w, int64_t h);
