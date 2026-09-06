@@ -19,7 +19,7 @@ This package does **not** open windows. coil-sdl owns the window lifecycle:
 
 Blit windows (`sdl.create`) are not valid Vulkan surfaces.
 
-**coil-sdl pin:** `65ec3268b3baef3865829add15e05f93121976f1` on `main` (WSI hooks squash-merge, #2). See [docs/consume.md](docs/consume.md).
+**coil-sdl pin:** `b4971dfe1e056100b1a39816319a670f10738a7d` on `main` (Mandelbrot blit + WSI). See [docs/consume.md](docs/consume.md).
 
 ## Requirements
 
@@ -63,13 +63,17 @@ init()?;
 let win = create_vulkan("hi", 640, 480)?;
 let ctx = from_window(win.handle)?;
 ctx.clear_present(0, 0, 32, 255)?;
+ctx.present_rgba(pixels, w, h)?;
 ```
 
-Run the demo (needs display + ICD locally; prints `skip:` in CI):
+Demos (need display + ICD locally; print `skip:` without ICD/window):
 
 ```bash
 coil --allow-dload vk --allow-dload sdl examples/clear_loop.hy
+coil --allow-dload vk --allow-dload sdl examples/mandelbrot.hy
 ```
+
+Mandelbrot uploads Coil RGBA through `present_rgba`, blits to the swapchain, and prints avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`). Quit / Esc ends early. `COIL_VK_FRAMES` / `COIL_VK_SECONDS` cap the run.
 
 ## API pointers
 

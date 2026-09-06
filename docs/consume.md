@@ -12,7 +12,7 @@ coil-sdl v1 at `9904b266` is renderer/RGBA blit only. This package needs the Vul
 - `vulkan_ext_count` / `vulkan_ext_at`
 - `vulkan_create_surface` → `VkSurfaceKHR`
 
-**Pin (main):** `65ec3268b3baef3865829add15e05f93121976f1` — squash-merge of coil-sdl #2. Newer `main` is fine if it still has those symbols.
+**Pin (main):** `b4971dfe1e056100b1a39816319a670f10738a7d` — Mandelbrot blit demo (includes WSI). Newer `main` is fine if it still has those symbols.
 
 This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `[ffi] search_paths`.
 
@@ -33,7 +33,7 @@ search_paths = ["./native", "../coil-sdl/native"]
 Build order:
 
 ```bash
-make -C ../coil-sdl   # WSI pin 65ec3268+
+make -C ../coil-sdl   # WSI pin b4971dfe+
 make
 ```
 
@@ -80,7 +80,7 @@ content_hash = '<tree SHA>'
 [[package]]
 name = 'sdl'
 git = 'https://github.com/ardax-corp/coil-sdl.git'
-rev = '65ec3268b3baef3865829add15e05f93121976f1'
+rev = 'b4971dfe1e056100b1a39816319a670f10738a7d'
 content_hash = '<tree SHA>'
 ```
 

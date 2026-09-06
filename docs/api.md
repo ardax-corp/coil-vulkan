@@ -32,11 +32,14 @@ Handles are opaque native pointers cast to `int`. `Context` runs `coil_vk_contex
 |--------|-------------|
 | `width` / `height` | Swapchain extent |
 | `clear_present(r,g,b,a)` | Clear (0–255) + present |
-| `present_rgba(Vec<byte>, w, h)` | Upload `w×h×4` RGBA + present |
+| `present_rgba(Vec<byte>, w, h)` | Upload `w×h×4` RGBA + present (fullscreen blit) |
+| `rgba_begin` / `rgba_push` / `rgba_finish` | Incremental fill, then present |
 
-`present_rgba` walks `Vec<byte>` through `coil_vk_rgba_push` (Coil FFI cannot pass packed byte arrays). Native swizzles to BGRA when the swapchain format requires it. If the buffer is smaller than the swapchain, the rest is cleared black.
+`present_rgba` walks `Vec<byte>` through `rgba_push` (Coil FFI cannot pass packed byte arrays). Native copies into a host-visible staging buffer, then into an `R8G8B8A8` image and **blits** to the swapchain (scale + format convert). If blit is unavailable, it copies 1:1 (swizzle to BGRA when needed) and clears the leftover region black.
 
-Present uses `vkCmdClearColorImage` / `vkCmdCopyBufferToImage` (no graphics pipeline). Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain.
+C callers can use `coil_vk_present_rgba(ctx, int64_t *components, n, w, h)` (one `int64` per channel).
+
+Present uses transfer commands only (no graphics pipeline). The surface must support `TRANSFER_DST`. Resize (`VK_ERROR_OUT_OF_DATE_KHR`) rebuilds the swapchain.
 
 ## Errors
 
@@ -51,7 +54,7 @@ Present uses `vkCmdClearColorImage` / `vkCmdCopyBufferToImage` (no graphics pipe
 | `Invalid` | Bad handle, size, or buffer length |
 | `Unavailable` | No ICD, no present-capable device, or non-Vulkan window |
 
-When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure.
+When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure. `examples/mandelbrot.hy` follows the same skip pattern as `examples/clear_loop.hy`.
 
 ## C ABI (FFI)
 
