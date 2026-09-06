@@ -12,7 +12,9 @@ coil-sdl v1 at `9904b266` is renderer/RGBA blit only. This package needs the Vul
 - `vulkan_ext_count` / `vulkan_ext_at`
 - `vulkan_create_surface` → `VkSurfaceKHR`
 
-**Pin:** checkout coil-sdl at the merge commit of that WSI PR (or newer `main`). Record `rev` + `content_hash` below. CI checkouts the same `ref`.
+**Pin (main):** `65ec3268b3baef3865829add15e05f93121976f1` — squash-merge of coil-sdl #2. Newer `main` is fine if it still has those symbols.
+
+This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `[ffi] search_paths`.
 
 Until spool resolves git deps, the working path is a **sibling clone**.
 
@@ -26,18 +28,16 @@ roots = ["./src", "../coil-sdl/src"]
 search_paths = ["./native", "../coil-sdl/native"]
 ```
 
-This repo's `coil.toml` already lists `../coil-sdl/src` so `use sdl::{Window}` resolves for the facade.
-
 `[dependencies]` git entries are optional spool metadata. The compiler does not follow them for discovery.
 
 Build order:
 
 ```bash
-make -C ../coil-sdl
-make              # needs COIL_SDL_DIR=../coil-sdl (default)
+make -C ../coil-sdl   # WSI pin 65ec3268+
+make
 ```
 
-`dload("vk")` finds `native/libvk.so`. `dload("sdl")` finds coil-sdl's `libsdl` on `search_paths`.
+`dload("vk")` finds `native/libvk.so`. `dload("sdl")` finds coil-sdl's `libsdl` on `search_paths`. `libvk` dlopens `libsdl` for WSI.
 
 Then:
 
@@ -47,11 +47,11 @@ use vk::{init, from_window};
 
 init()?;
 let win = create_vulkan("hi", 640, 480)?;
-let ctx = from_window(win)?;
+let ctx = from_window(win.handle)?;
 ctx.clear_present(16, 32, 64, 255)?;
 ```
 
-Run with `--allow-dload vk --allow-dload sdl`. `make test` writes native sha256 pins for both libraries.
+Run with `--allow-dload vk --allow-dload sdl`. `make test` writes a native sha256 pin for `libvk`.
 
 ## Git dep and coil.lock
 
@@ -80,7 +80,7 @@ content_hash = '<tree SHA>'
 [[package]]
 name = 'sdl'
 git = 'https://github.com/ardax-corp/coil-sdl.git'
-rev = '<WSI merge SHA>'
+rev = '65ec3268b3baef3865829add15e05f93121976f1'
 content_hash = '<tree SHA>'
 ```
 

@@ -19,7 +19,7 @@ This package does **not** open windows. coil-sdl owns the window lifecycle:
 
 Blit windows (`sdl.create`) are not valid Vulkan surfaces.
 
-**coil-sdl pin:** consume a revision that includes Vulkan WSI (`create_vulkan`, `vulkan_ext_*`, `vulkan_create_surface`). See [docs/consume.md](docs/consume.md). Required WSI landed in coil-sdl after `9904b266` (PR that adds the hooks).
+**coil-sdl pin:** `65ec3268b3baef3865829add15e05f93121976f1` on `main` (WSI hooks squash-merge, #2). See [docs/consume.md](docs/consume.md).
 
 ## Requirements
 
@@ -61,7 +61,7 @@ use vk::{init, from_window};
 
 init()?;
 let win = create_vulkan("hi", 640, 480)?;
-let ctx = from_window(win)?;
+let ctx = from_window(win.handle)?;
 ctx.clear_present(0, 0, 32, 255)?;
 ```
 
@@ -77,7 +77,7 @@ coil --allow-dload vk --allow-dload sdl examples/clear_loop.hy
 |------|------|
 | `init` / `shutdown` | loader bookkeeping |
 | `available()` | instance + ≥1 physical device |
-| `from_window(Window)` | instance / surface / device / swapchain |
+| `from_window(win.handle)` | instance / surface / device / swapchain |
 | `ctx.clear_present(r,g,b,a)` | clear swapchain image + present |
 | `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA + present |
 | `sdl` `poll` | events (`Quit` / keys / mouse) |

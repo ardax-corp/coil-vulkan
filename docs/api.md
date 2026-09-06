@@ -21,7 +21,7 @@ Handles are opaque native pointers cast to `int`. `Context` runs `coil_vk_contex
 | `init()` | Bookkeeping (idempotent) |
 | `shutdown()` | Clear package state |
 | `available()` | Loader works and ≥1 physical device exists |
-| `from_window(Window)` | Build a present context from `sdl.create_vulkan` |
+| `from_window(int)` | Build a present context from `sdl.create_vulkan` (`win.handle`) |
 | `last_error()` | Last native error string |
 
 `Window` must be a Vulkan SDL window (`create_vulkan`). Blit windows return `Unavailable` / `Surface`.
