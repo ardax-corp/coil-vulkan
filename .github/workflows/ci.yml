@@ -67,11 +67,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/checkout@v4
-        with:
-          repository: ardax-corp/coil-lang
-          path: coil-lang
-
       # Private sibling: GITHUB_TOKEN cannot read other private repos.
       # Optional org/repo secret COIL_CI_TOKEN (repo scope) unlocks it.
       - uses: actions/checkout@v4
@@ -87,13 +82,12 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libffi-dev build-essential pkg-config libvulkan-dev mesa-vulkan-drivers libsdl2-dev
+          sudo apt-get install -y build-essential pkg-config libvulkan-dev mesa-vulkan-drivers libsdl2-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build coil
-        run: cargo build --bin coil
-        working-directory: coil-lang
+      # coil comes from the coil-lang `edge` release (a snapshot of its main,
+      # rebuilt after every green coil-lang CI run) instead of a source build.
+      - name: Install coil (edge)
+        uses: ardax-corp/coil-lang/.github/actions/setup-coil@main
 
       - name: Build native artifact
         run: |
@@ -108,14 +102,12 @@ jobs:
       - name: Test
         run: make test
         env:
-          COIL: ${{ github.workspace }}/coil-lang/target/debug/coil
           CI: "true"
 
       - name: Examples (CI / soft-skip)
         if: hashFiles('coil-sdl/src/sdl.hy') != ''
         run: make examples-ci
         env:
-          COIL: ${{ github.workspace }}/coil-lang/target/debug/coil
           COIL_SDL: ${{ github.workspace }}/coil-sdl
           CI: "true"
           SDL_VIDEODRIVER: dummy
