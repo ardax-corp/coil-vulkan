@@ -68,4 +68,4 @@ When `CI=true` or no device, prefer `available()` and skip present instead of tr
 
 ## C ABI (FFI)
 
-Declared in `extern "vk"` inside `vk.hy` (`coil_vk_*`). Loading needs `--allow-dload vk` **and** `--allow-dload sdl` (the cdylib links coil-sdl WSI). Pin both native sha256 values in `coil.lock` (see [consume.md](consume.md)).
+Declared in `extern "vk"` inside `vk.hy` (`coil_vk_*`). Loading needs `--allow-dload vk` **and** `--allow-dload sdl` (the cdylib links coil-sdl WSI). Both stems also need `--dload-pin STEM=SHA256` or `--dload-trusted STEM` (spool passes them from `coil.lock` / `trusted = true`; see [consume.md](consume.md)).

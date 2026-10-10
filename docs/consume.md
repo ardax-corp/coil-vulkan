@@ -55,7 +55,7 @@ ctx.draw_triangle()?;
 ctx.draw_quad(32, 96, 160, 255)?;
 ```
 
-Run with `--allow-dload vk --allow-dload sdl`. `make test` writes a native sha256 pin for `libvk`.
+Run with `--allow-dload vk --allow-dload sdl`. Each stem also needs `--dload-pin STEM=SHA256` or `--dload-trusted STEM`; spool passes them from `coil.lock` (`[[package.native]] sha256`) or `trusted = true` dependencies. `make test` pins the `libvk` it builds.
 
 ## Git dep and coil.lock
 
