@@ -52,7 +52,7 @@ examples-ci: write-lock
 	run() { \
 	  CI=true SDL_VIDEODRIVER=dummy \
 	    LD_LIBRARY_PATH="$(COIL_SDL)/native:native:$${LD_LIBRARY_PATH}" \
-	    $(COIL) --allow-dload vk --allow-dload sdl \
+	    $(COIL) --allow-env --allow-dload vk --allow-dload sdl \
 	    --ffi-search-path native --ffi-search-path "$(COIL_SDL)/native" \
 	    --root src --root "$(COIL_SDL)/src" \
 	    "$$1"; \
