@@ -1,8 +1,6 @@
 # Consuming coil-vulkan
 
-Package name is `vk`. Put this package's `src/` **and** coil-sdl's `src/` on `[module] roots`. `extern "vk"` in `src/vk.hy` loads `dload("vk")`. Application code does not call `dload`.
-
-Spool will own Coil-to-Coil deps once a public CLI can resolve git tags ([COI-219](https://linear.app/ardax/issue/COI-219)). Until then `{ git }` parses and the pin is `coil.lock`. Native `.so` / `.dylib` / `.dll` stay on `[ffi] search_paths` until [COI-60](https://linear.app/ardax/issue/COI-60).
+Package name is `vk`. Put this package's `src/` **and** coil-sdl's `src/` on `--root`. `extern "vk"` in `src/vk.hy` loads `dload("vk")`. Application code does not call `dload`.
 
 ## coil-sdl WSI pin
 
@@ -16,21 +14,11 @@ coil-sdl v1 at `9904b266` is renderer/RGBA blit only. This package needs the Vul
 
 coil-sdl `2f9eaa70400bc26820ac6d4b3bb1efb4cdf90f67` adds bulk `rgba_push_n` on the **SDL blit** path. This package mirrors that ABI in `libvk` (`coil_vk_rgba_push_n`); it does **not** call SDL's push. The WSI pin above is still enough to consume windows.
 
-This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `[ffi] search_paths`.
-
-Until spool resolves git deps, the working path is a **sibling clone**.
+This package **dlopens** `libsdl` at runtime. Native compile does not need a coil-sdl checkout (CI only installs Vulkan headers/loader). Present still needs `libsdl` on the dynamic loader / `--ffi-search-path`.
 
 ## Sibling checkout
 
-```toml
-[module]
-roots = ["./src", "../coil-sdl/src"]
-
-[ffi]
-search_paths = ["./native", "../coil-sdl/native"]
-```
-
-`[dependencies]` git entries are optional spool metadata. The compiler does not follow them for discovery.
+Clone this repo next to coil-sdl. coil reads no `coil.toml` and no `coil.lock`, so pass roots, search paths and grants as flags (below).
 
 Build order:
 
@@ -39,7 +27,7 @@ make -C ../coil-sdl   # WSI pin 8a143901+
 make
 ```
 
-`dload("vk")` finds `native/libvk.so`. `dload("sdl")` finds coil-sdl's `libsdl` on `search_paths`. `libvk` dlopens `libsdl` for WSI.
+`dload("vk")` finds `native/libvk.so`. `dload("sdl")` finds coil-sdl's `libsdl` through `--ffi-search-path`. `libvk` dlopens `libsdl` for WSI.
 
 Then:
 
@@ -55,43 +43,31 @@ ctx.draw_triangle()?;
 ctx.draw_quad(32, 96, 160, 255)?;
 ```
 
-Run with `--allow-dload vk --allow-dload sdl`. Each stem also needs `--dload-pin STEM=SHA256` or `--dload-trusted STEM`; spool passes them from `coil.lock` (`[[package.native]] sha256`) or `trusted = true` dependencies. `make test` pins the `libvk` it builds.
-
-## Git dep and coil.lock
-
-```toml
-[dependencies]
-vk = { git = "https://github.com/ardax-corp/coil-vulkan.git" }
-sdl = { git = "https://github.com/ardax-corp/coil-sdl.git" }
-
-[module]
-roots = ["./src", "./.spool/deps/vk/src", "./.spool/deps/sdl/src"]
-
-[ffi]
-search_paths = ["./.spool/deps/vk/native", "./.spool/deps/sdl/native"]
-```
-
-`coil.lock` (example shape; fill SHAs after checkout):
-
-```
-# spool lockfile v1
-[[package]]
-name = 'vk'
-git = 'https://github.com/ardax-corp/coil-vulkan.git'
-rev = '<commit SHA>'
-content_hash = '<tree SHA>'
-
-[[package]]
-name = 'sdl'
-git = 'https://github.com/ardax-corp/coil-sdl.git'
-rev = '8a14390188164bdf7cb6a48b62e1563d3b0aa72e'
-content_hash = '<tree SHA>'
-```
+Run with both stems granted and pinned or trusted:
 
 ```bash
-git rev-parse HEAD
-git rev-parse 'HEAD^{tree}'
+coil --root ../coil-vulkan/src --root ../coil-sdl/src \
+  --ffi-search-path ../coil-vulkan/native --ffi-search-path ../coil-sdl/native \
+  --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl main.hy
 ```
+
+`--dload-pin STEM=SHA256` instead of `--dload-trusted STEM` pins a build. `make test` pins the `libvk` it builds.
+
+## With spool
+
+```bash
+spool add vk --git https://github.com/ardax-corp/coil-vulkan.git --rev <commit SHA>
+```
+
+spool would write `coil.lock`, link `.spool/deps/vk` and `.spool/deps/sdl` and pass their `--root`s. Today this fails: this repo's `coil.toml` declares `sdl` as a git dep with no `version` or `rev`, and coil-sdl has no tags, so spool finds no matching tag. Until coil-sdl is tagged (or pinned here), use the sibling checkout. spool does not build `libvk` or `libsdl` either; the consumer `coil.toml` grants them:
+
+```toml
+[ffi]
+search_paths = ["../coil-vulkan/native", "../coil-sdl/native"]
+allow = ["vk", "sdl"]
+```
+
+plus `trusted = true` on the `vk` and `sdl` dependencies (or `[[package.native]]` `sha256` rows in `coil.lock`).
 
 ## Lifecycle
 

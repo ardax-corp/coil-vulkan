@@ -27,7 +27,7 @@ Blit windows (`sdl.create`) are not valid Vulkan surfaces.
 - libffi
 - C11 toolchain
 - **Vulkan** headers + loader (`libvulkan-dev`, MoltenVK / Vulkan SDK, or MSYS2 `mingw-w64-x86_64-vulkan-devel`)
-- **coil-sdl** with Vulkan WSI, built (`libsdl`) and on `[ffi] search_paths`
+- **coil-sdl** with Vulkan WSI, built (`libsdl`) and on `--ffi-search-path`
 - SDL2 with Vulkan enabled (already required to build coil-sdl)
 
 ### Display / GPU
@@ -72,9 +72,11 @@ ctx.present_rgba(pixels, w, h)?;
 Demos (need display + ICD locally; print `skip:` without ICD/window):
 
 ```bash
-coil --allow-dload vk --allow-dload sdl examples/clear_loop.hy
-coil --allow-dload vk --allow-dload sdl examples/mandelbrot.hy
-coil --allow-dload vk --allow-dload sdl examples/triangle.hy
+FLAGS='--allow-env --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl
+  --ffi-search-path native --ffi-search-path ../coil-sdl/native --root ../coil-sdl/src'
+coil $FLAGS examples/clear_loop.hy
+coil $FLAGS examples/mandelbrot.hy
+coil $FLAGS examples/triangle.hy
 # COIL_VK_MODE=quad  — colored fullscreen quad instead of the triangle
 ```
 
