@@ -12,7 +12,7 @@ extern "vk" {
     fn coil_vk_clear_present(int handle, int r, int g, int b, int a) -> int;
     fn coil_vk_rgba_begin(int handle, int w, int h) -> int;
     fn coil_vk_rgba_push(int handle, int r, int g, int b, int a) -> int;
-    fn coil_vk_rgba_push_n(int handle, [byte] channels, int n) -> int;
+    fn coil_vk_rgba_push_n(int handle, Vec<byte> channels, int n) -> int;
     fn coil_vk_rgba_finish(int handle) -> int;
     fn coil_vk_draw_triangle(int handle) -> int;
     fn coil_vk_draw_quad(int handle, int r, int g, int b, int a) -> int;
@@ -176,7 +176,7 @@ impl Context {
             raise VkError::Invalid;
         }
         self.rgba_begin(w, h)?;
-        check_rc(coil_vk_rgba_push_n(self.handle, pixels as [byte], n))?;
+        check_rc(coil_vk_rgba_push_n(self.handle, pixels, n))?;
         self.rgba_finish()?;
         return ();
     }
