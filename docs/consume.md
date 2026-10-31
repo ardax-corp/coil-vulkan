@@ -1,6 +1,6 @@
 # Consuming coil-vulkan
 
-Package name is `vk`. Put this package's `src/` **and** coil-sdl's `src/` on `--root`. `extern "vk"` in `src/vk.hy` loads `dload("vk")`. Application code does not call `dload`.
+Package name is `vk`. Put this package's `src/` **and** coil-sdl's `src/` on `--root`. `extern "vk"` in `src/vk.coil` loads `dload("vk")`. Application code does not call `dload`.
 
 ## coil-sdl WSI pin
 
@@ -48,7 +48,7 @@ Run with both stems granted and pinned or trusted:
 ```bash
 coil --root ../coil-vulkan/src --root ../coil-sdl/src \
   --ffi-search-path ../coil-vulkan/native --ffi-search-path ../coil-sdl/native \
-  --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl main.hy
+  --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl main.coil
 ```
 
 `--dload-pin STEM=SHA256` instead of `--dload-trusted STEM` pins a build. `make test` pins the `libvk` it builds.

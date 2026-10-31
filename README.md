@@ -74,9 +74,9 @@ Demos (need display + ICD locally; print `skip:` without ICD/window):
 ```bash
 FLAGS='--allow-env --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl
   --ffi-search-path native --ffi-search-path ../coil-sdl/native --root ../coil-sdl/src'
-coil $FLAGS examples/clear_loop.hy
-coil $FLAGS examples/mandelbrot.hy
-coil $FLAGS examples/triangle.hy
+coil $FLAGS examples/clear_loop.coil
+coil $FLAGS examples/mandelbrot.coil
+coil $FLAGS examples/triangle.coil
 # COIL_VK_MODE=quad  — colored fullscreen quad instead of the triangle
 ```
 
