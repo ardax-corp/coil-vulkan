@@ -133,7 +133,7 @@ jobs:
           CI: "true"
 
       - name: Examples (CI / soft-skip)
-        if: hashFiles('coil-sdl/src/sdl.hy') != ''
+        if: hashFiles('coil-sdl/src/sdl.coil', 'coil-sdl/src/sdl.hy') != ''
         run: make examples-ci
         env:
           COIL_SDL: ${{ github.workspace }}/coil-sdl

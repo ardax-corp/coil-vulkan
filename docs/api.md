@@ -64,8 +64,8 @@ Default present-mode pick is MAILBOX then FIFO (same as before this API). `set_v
 | `Invalid` | Bad handle, size, or buffer length |
 | `Unavailable` | No ICD, no present-capable device, or non-Vulkan window |
 
-When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure. `examples/mandelbrot.hy` and `examples/triangle.hy` follow the same skip pattern as `examples/clear_loop.hy`.
+When `CI=true` or no device, prefer `available()` and skip present instead of treating it as a hard test failure. `examples/mandelbrot.coil` and `examples/triangle.coil` follow the same skip pattern as `examples/clear_loop.coil`.
 
 ## C ABI (FFI)
 
-Declared in `extern "vk"` inside `vk.hy` (`coil_vk_*`). Loading needs `--allow-dload vk` **and** `--allow-dload sdl` (the cdylib links coil-sdl WSI). Both stems also need `--dload-pin STEM=SHA256` or `--dload-trusted STEM` (spool passes them from `[ffi] allow` plus `coil.lock` / `trusted = true`; see [consume.md](consume.md)).
+Declared in `extern "vk"` inside `vk.coil` (`coil_vk_*`). Loading needs `--allow-dload vk` **and** `--allow-dload sdl` (the cdylib links coil-sdl WSI). Both stems also need `--dload-pin STEM=SHA256` or `--dload-trusted STEM` (spool passes them from `[ffi] allow` plus `coil.lock` / `trusted = true`; see [consume.md](consume.md)).

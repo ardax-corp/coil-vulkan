@@ -47,9 +47,9 @@ examples-ci: native
 	    --root src --root "$(COIL_SDL)/src" \
 	    "$$1"; \
 	}; \
-	run examples/clear_loop.hy; \
-	run examples/mandelbrot.hy; \
-	run examples/triangle.hy
+	run examples/clear_loop.coil; \
+	run examples/mandelbrot.coil; \
+	run examples/triangle.coil
 
 clean:
 	$(MAKE) -C native clean
