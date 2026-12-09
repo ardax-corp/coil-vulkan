@@ -6,6 +6,8 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  # Builds macOS and Windows on a branch too (the publish job stays push-only).
+  workflow_dispatch:
 
 # A new push to a pull request cancels that PR's older runs. Runs on the
 # default branch are never cancelled once started.
@@ -27,8 +29,10 @@ jobs:
       fail-fast: false
       matrix:
         # Pull requests build and test on Linux only; pushes to main and v*
-        # tags also build macOS and Windows for the edge / release assets.
-        include: ${{ fromJSON(github.event_name == 'push' && '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"id":"macos","triple":"aarch64-apple-darwin","os":"macos-latest"},{"id":"windows-gnu","triple":"x86_64-pc-windows-gnu","os":"windows-latest","windows":true}]' || '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"}]') }}
+        # tags also build macOS (ARM64, and Intel as x86_64 under Rosetta 2 on
+        # the arm64 runner: the Intel runners queue for hours) and Windows for
+        # the edge / release assets.
+        include: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"id":"macos","triple":"aarch64-apple-darwin","os":"macos-latest"},{"id":"macos-x86_64","triple":"x86_64-apple-darwin","os":"macos-latest","rosetta":true},{"id":"windows-gnu","triple":"x86_64-pc-windows-gnu","os":"windows-latest","windows":true}]' || '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"}]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,8 +43,36 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libvulkan-dev mesa-vulkan-drivers
 
       - name: Install deps (macOS)
-        if: matrix.os == 'macos-latest'
+        if: ${{ matrix.os == 'macos-latest' && !matrix.rosetta }}
         run: brew install molten-vk vulkan-headers vulkan-loader pkg-config
+
+      # Homebrew refuses to install under Rosetta 2, and the arm64 bottles do
+      # not link into an x86_64 library: the Vulkan headers and loader are
+      # built from their pinned release tags for x86_64, into the prefix
+      # Intel Homebrew would use for vulkan-loader, so the install name
+      # libvk.dylib records is the one a user's `brew install vulkan-loader`
+      # provides.
+      - name: Install deps (macOS x86_64 under Rosetta 2)
+        if: matrix.rosetta
+        run: |
+          set -euo pipefail
+          arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+          brew install pkg-config
+          tag=vulkan-sdk-1.4.357.0
+          prefix=/usr/local/opt/vulkan-loader
+          for r in Vulkan-Headers Vulkan-Loader; do
+            git clone -q --depth 1 --branch "$tag" "https://github.com/KhronosGroup/$r" "$RUNNER_TEMP/$r"
+          done
+          cmake -S "$RUNNER_TEMP/Vulkan-Headers" -B "$RUNNER_TEMP/headers-build" -DCMAKE_INSTALL_PREFIX="$prefix"
+          sudo cmake --install "$RUNNER_TEMP/headers-build"
+          cmake -S "$RUNNER_TEMP/Vulkan-Loader" -B "$RUNNER_TEMP/loader-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
+            -DVULKAN_HEADERS_INSTALL_DIR="$prefix" -DBUILD_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/loader-build" -j 4
+          sudo cmake --install "$RUNNER_TEMP/loader-build"
+          lib="$prefix/lib/libvulkan.1.dylib"
+          sudo install_name_tool -id "$lib" "$lib"
+          lipo -archs "$lib"
 
       - name: Install deps (Windows)
         if: matrix.windows
@@ -56,8 +88,19 @@ jobs:
             mingw-w64-x86_64-vulkan-loader
 
       - name: Build artifact + smoke (glibc / macOS)
-        if: ${{ !matrix.windows }}
+        if: ${{ !matrix.windows && !matrix.rosetta }}
         run: make smoke
+
+      # `arch -x86_64` makes make and cc default to x86_64; pkg-config looks
+      # only in the x86_64 prefix built above.
+      - name: Build artifact + smoke (macOS x86_64 under Rosetta 2)
+        if: matrix.rosetta
+        env:
+          PKG_CONFIG_LIBDIR: /usr/local/opt/vulkan-loader/lib/pkgconfig
+        run: |
+          arch -x86_64 bash -c 'make smoke'
+          lipo -archs native/libvk.dylib | grep -qx x86_64
+          otool -L native/libvk.dylib
 
       - name: Build artifact + smoke (Windows gnu)
         if: matrix.windows

@@ -88,6 +88,7 @@ where `$ARM64_LIBS` holds `libvulkan.so` (a link to `libvulkan.so.1` from the `a
 | `aarch64-unknown-linux-gnu` | `libvulkan.so.1` | Debian / Ubuntu `libvulkan1` for `arm64` (`dpkg-deb -x`), or a target sysroot | the target's `libvulkan1` package and a driver (ICD) |
 | `x86_64-unknown-linux-musl` | `libvulkan.so.1` | Alpine `vulkan-loader` (`apk fetch vulkan-loader`, or build inside Alpine) | the target's `vulkan-loader` and a driver |
 | `aarch64-apple-darwin` | `libvulkan.1.dylib` | the LunarG Vulkan SDK for macOS, or Homebrew's `vulkan-loader` | the loader plus MoltenVK, in the app bundle or installed |
+| `x86_64-apple-darwin` | `libvulkan.1.dylib` | the LunarG Vulkan SDK for macOS, or Homebrew's `vulkan-loader` | the loader plus MoltenVK, in the app bundle or installed |
 | `x86_64-unknown-linux-gnu` (host) | `libvulkan.so` | `libvulkan-dev` | `libvulkan1` |
 
 Without an SDK, a Windows import library can be made from the functions `libvk` calls, all of them `vk*` exports of `vulkan-1.dll`:
