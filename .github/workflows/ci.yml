@@ -46,14 +46,33 @@ jobs:
         if: ${{ matrix.os == 'macos-latest' && !matrix.rosetta }}
         run: brew install molten-vk vulkan-headers vulkan-loader pkg-config
 
-      # An x86_64 Homebrew in /usr/local (beside the arm64 one in
-      # /opt/homebrew), as the arm64 bottles do not link into an x86_64 build.
+      # Homebrew refuses to install under Rosetta 2, and the arm64 bottles do
+      # not link into an x86_64 library: the Vulkan headers and loader are
+      # built from their pinned release tags for x86_64, into the prefix
+      # Intel Homebrew would use for vulkan-loader, so the install name
+      # libvk.dylib records is the one a user's `brew install vulkan-loader`
+      # provides.
       - name: Install deps (macOS x86_64 under Rosetta 2)
         if: matrix.rosetta
         run: |
+          set -euo pipefail
           arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-          arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/null
-          arch -x86_64 /usr/local/bin/brew install molten-vk vulkan-headers vulkan-loader pkg-config
+          brew install pkg-config
+          tag=vulkan-sdk-1.4.357.0
+          prefix=/usr/local/opt/vulkan-loader
+          for r in Vulkan-Headers Vulkan-Loader; do
+            git clone -q --depth 1 --branch "$tag" "https://github.com/KhronosGroup/$r" "$RUNNER_TEMP/$r"
+          done
+          cmake -S "$RUNNER_TEMP/Vulkan-Headers" -B "$RUNNER_TEMP/headers-build" -DCMAKE_INSTALL_PREFIX="$prefix"
+          sudo cmake --install "$RUNNER_TEMP/headers-build"
+          cmake -S "$RUNNER_TEMP/Vulkan-Loader" -B "$RUNNER_TEMP/loader-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
+            -DVULKAN_HEADERS_INSTALL_DIR="$prefix" -DBUILD_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/loader-build" -j 4
+          sudo cmake --install "$RUNNER_TEMP/loader-build"
+          lib="$prefix/lib/libvulkan.1.dylib"
+          sudo install_name_tool -id "$lib" "$lib"
+          lipo -archs "$lib"
 
       - name: Install deps (Windows)
         if: matrix.windows
@@ -72,14 +91,14 @@ jobs:
         if: ${{ !matrix.windows && !matrix.rosetta }}
         run: make smoke
 
-      # `arch -x86_64` makes make and cc default to x86_64; the x86_64
-      # Homebrew comes first on PATH and PKG_CONFIG_PATH.
+      # `arch -x86_64` makes make and cc default to x86_64; pkg-config looks
+      # only in the x86_64 prefix built above.
       - name: Build artifact + smoke (macOS x86_64 under Rosetta 2)
         if: matrix.rosetta
         env:
-          PKG_CONFIG_PATH: /usr/local/lib/pkgconfig:/usr/local/share/pkgconfig
+          PKG_CONFIG_LIBDIR: /usr/local/opt/vulkan-loader/lib/pkgconfig
         run: |
-          arch -x86_64 env PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" bash -c 'make smoke'
+          arch -x86_64 bash -c 'make smoke'
           lipo -archs native/libvk.dylib | grep -qx x86_64
           otool -L native/libvk.dylib
 
