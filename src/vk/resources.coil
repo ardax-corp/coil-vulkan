@@ -1,0 +1,462 @@
+// Buffers, images, shader modules and command submission on top of
+// `vk::sys`: the small layer that most programs write first. Everything
+// here is plain Vulkan 1.3 (synchronization2, dynamic rendering); reach
+// for `vk::sys` directly for anything it does not cover.
+
+use vk::gpu::{Gpu};
+use vk::mem::{Arena, read_bytes, read_u32s, write_bytes, write_u32s, write_f32s};
+use vk::util::{VkError, check, find_memory_type};
+use vk::sys::{VkMemoryRequirements, VkImageMemoryBarrier2, VkBufferMemoryBarrier2, VkImageSubresourceRange};
+use vk::sys::{VkBufferImageCopy, VkCommandBufferSubmitInfo, VkSemaphoreSubmitInfo};
+use vk::sys::{new_VkBufferCreateInfo, new_VkMemoryAllocateInfo, new_VkMemoryAllocateFlagsInfo, put_VkMemoryAllocateFlagsInfo};
+use vk::sys::{new_VkMemoryRequirements, new_VkImageCreateInfo, new_VkImageViewCreateInfo, new_VkBufferDeviceAddressInfo};
+use vk::sys::{new_VkCommandPoolCreateInfo, new_VkCommandBufferAllocateInfo, new_VkCommandBufferBeginInfo};
+use vk::sys::{new_VkFenceCreateInfo, new_VkSubmitInfo2, new_VkCommandBufferSubmitInfo, new_VkSemaphoreSubmitInfo};
+use vk::sys::{new_VkImageMemoryBarrier2, new_VkBufferMemoryBarrier2, new_VkDependencyInfo};
+use vk::sys::{new_VkShaderModuleCreateInfo, new_VkSemaphoreCreateInfo, new_VkSemaphoreTypeCreateInfo, put_VkSemaphoreTypeCreateInfo};
+use vk::sys::{new_VkSemaphoreWaitInfo, new_VkSemaphoreSignalInfo};
+use vk::sys::{vkCreateBuffer, vkDestroyBuffer, vkAllocateMemory, vkFreeMemory, vkBindBufferMemory, vkBindImageMemory};
+use vk::sys::{vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements, vkMapMemory, vkUnmapMemory};
+use vk::sys::{vkCreateImage, vkDestroyImage, vkCreateImageView, vkDestroyImageView, vkGetBufferDeviceAddress};
+use vk::sys::{vkCreateCommandPool, vkDestroyCommandPool, vkAllocateCommandBuffers, vkBeginCommandBuffer, vkEndCommandBuffer};
+use vk::sys::{vkCreateFence, vkDestroyFence, vkWaitForFences, vkResetFences, vkQueueSubmit2, vkResetCommandBuffer};
+use vk::sys::{vkCmdPipelineBarrier2, vkCmdCopyImageToBuffer, vkCmdCopyBufferToImage};
+use vk::sys::{vkCreateShaderModule, vkCreateSemaphore, vkDestroySemaphore, vkWaitSemaphores, vkSignalSemaphore, vkGetSemaphoreCounterValue};
+use vk::sys::{VK_SHARING_MODE_EXCLUSIVE, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL};
+use vk::sys::{VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_ASPECT_COLOR_BIT, VK_QUEUE_FAMILY_IGNORED, VK_WHOLE_SIZE};
+use vk::sys::{VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+use vk::sys::{VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT};
+use vk::sys::{VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, VK_COMMAND_BUFFER_LEVEL_PRIMARY};
+use vk::sys::{VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, VK_SEMAPHORE_TYPE_TIMELINE};
+
+/// Nanoseconds `Commands::wait` waits before it gives up (10 s).
+const WAIT_TIMEOUT: int = 10000000000;
+
+/// Memory a host can write and read without flushes.
+const HOST_MEMORY: int = 6;
+
+/// A buffer bound to its own memory allocation.
+class Buffer {
+    pub device: int,
+    pub buffer: int,
+    pub memory: int,
+    pub size: int,
+    /// The host address of the memory when it is mapped, else 0.
+    pub mapped: int,
+    /// The buffer's device address when it was made with
+    /// `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`, else 0.
+    pub address: int,
+}
+
+impl Buffer {
+    /// A `size`-byte buffer for `usage` in memory with `memory_flags`
+    /// (`VK_MEMORY_PROPERTY_*`). Host-visible memory stays mapped.
+    pub static fn create(Gpu gpu, int size, int usage, int memory_flags) -> Result<Buffer, VkError> {
+        let device = gpu.device;
+        let info = new_VkBufferCreateInfo();
+        info.size = size;
+        info.usage = usage;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        let out: Vec<int> = [0];
+        check(vkCreateBuffer(device, info, 0, out), "vkCreateBuffer")?;
+        let buffer = out[0];
+        let req = new_VkMemoryRequirements();
+        vkGetBufferMemoryRequirements(device, buffer, mut req);
+        let memory = match allocate(gpu, req, memory_flags, usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT != 0) {
+            Result::Ok(m) => m,
+            Result::Err(e) => {
+                vkDestroyBuffer(device, buffer, 0);
+                return Result::Err(e);
+            },
+        };
+        check(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory")?;
+        let mapped = 0;
+        if memory_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT != 0 {
+            let p: Vec<int> = [0];
+            check(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, p), "vkMapMemory")?;
+            mapped = p[0];
+        }
+        let address = 0;
+        if usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT != 0 {
+            let a = new_VkBufferDeviceAddressInfo();
+            a.buffer = buffer;
+            address = vkGetBufferDeviceAddress(device, a);
+        }
+        return Result::Ok(new Buffer(device, buffer, memory, size, mapped, address));
+    }
+
+    /// A host-visible, coherent, mapped buffer.
+    pub static fn host(Gpu gpu, int size, int usage) -> Result<Buffer, VkError> {
+        return Buffer::create(gpu, size, usage, HOST_MEMORY);
+    }
+
+    /// Copies `b` to the start of the mapped memory.
+    pub fn write_bytes(Vec<byte> b) {
+        self.need_mapped(b.len());
+        write_bytes(self.mapped, b);
+    }
+
+    /// Copies `words` as `uint32`s to the start of the mapped memory.
+    pub fn write_u32s(Vec<int> words) {
+        self.need_mapped(words.len() * 4);
+        write_u32s(self.mapped, words);
+    }
+
+    /// Copies `xs` to the start of the mapped memory.
+    pub fn write_f32s(Vec<float32> xs) {
+        self.need_mapped(xs.len() * 4);
+        write_f32s(self.mapped, xs);
+    }
+
+    /// The first `n` bytes of the mapped memory.
+    pub fn read_bytes(int n) -> Vec<byte> {
+        self.need_mapped(n);
+        return read_bytes(self.mapped, n);
+    }
+
+    /// The first `n` `uint32`s of the mapped memory.
+    pub fn read_u32s(int n) -> Vec<int> {
+        self.need_mapped(n * 4);
+        return read_u32s(self.mapped, n);
+    }
+
+    fn need_mapped(int n) {
+        if self.mapped == 0 {
+            panic "vk::Buffer: memory is not host-visible";
+        }
+        if n > self.size {
+            panic "vk::Buffer: access past the end of the buffer";
+        }
+    }
+
+    /// Frees the buffer and its memory. Safe to call twice.
+    pub fn destroy() {
+        if self.buffer != 0 {
+            if self.mapped != 0 {
+                vkUnmapMemory(self.device, self.memory);
+                self.mapped = 0;
+            }
+            vkDestroyBuffer(self.device, self.buffer, 0);
+            vkFreeMemory(self.device, self.memory, 0);
+            self.buffer = 0;
+            self.memory = 0;
+        }
+    }
+}
+
+/// A 2D color image with one mip level, its memory and a view.
+class Image {
+    pub device: int,
+    pub image: int,
+    pub memory: int,
+    pub view: int,
+    pub format: int,
+    pub width: int,
+    pub height: int,
+    /// The layout the image is in after the last `barrier` recorded for it.
+    pub layout: int,
+}
+
+impl Image {
+    /// A `width` x `height` image of `format` for `usage`, in device-local
+    /// memory, in `VK_IMAGE_LAYOUT_UNDEFINED`.
+    pub static fn create(Gpu gpu, int width, int height, int format, int usage) -> Result<Image, VkError> {
+        let device = gpu.device;
+        let info = new_VkImageCreateInfo();
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = format;
+        info.extent = { width: width, height: height, depth: 1 };
+        info.mipLevels = 1;
+        info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        info.usage = usage;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        let out: Vec<int> = [0];
+        check(vkCreateImage(device, info, 0, out), "vkCreateImage")?;
+        let image = out[0];
+        let req = new_VkMemoryRequirements();
+        vkGetImageMemoryRequirements(device, image, mut req);
+        let memory = match allocate(gpu, req, 0, false) {
+            Result::Ok(m) => m,
+            Result::Err(e) => {
+                vkDestroyImage(device, image, 0);
+                return Result::Err(e);
+            },
+        };
+        check(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory")?;
+        let view = create_view(device, image, format)?;
+        return Result::Ok(new Image(device, image, memory, view, format, width, height, VK_IMAGE_LAYOUT_UNDEFINED));
+    }
+
+    /// A barrier moving the image from its layout to `layout`, after
+    /// `src_stage`/`src_access` and before `dst_stage`/`dst_access`
+    /// (`VK_PIPELINE_STAGE_2_*`, `VK_ACCESS_2_*`). Records the new layout.
+    pub fn barrier(int layout, int src_stage, int src_access, int dst_stage, int dst_access) -> VkImageMemoryBarrier2 {
+        let b = image_barrier(self.image, self.layout, layout, src_stage, src_access, dst_stage, dst_access);
+        self.layout = layout;
+        return b;
+    }
+
+    /// Frees the view, the image and its memory. Safe to call twice.
+    pub fn destroy() {
+        if self.image != 0 {
+            vkDestroyImageView(self.device, self.view, 0);
+            vkDestroyImage(self.device, self.image, 0);
+            vkFreeMemory(self.device, self.memory, 0);
+            self.image = 0;
+            self.view = 0;
+            self.memory = 0;
+        }
+    }
+}
+
+/// Memory for `req` of a type with `flags`, with the device-address flag
+/// when `device_address` is set.
+fn allocate(Gpu gpu, VkMemoryRequirements req, int flags, bool device_address) -> Result<int, VkError> {
+    let index = find_memory_type(gpu.physical_device, req.memoryTypeBits, flags);
+    if index < 0 {
+        return Result::Err(new VkError(-2, "no memory type for the allocation"));
+    }
+    let arena = Arena::new();
+    let info = new_VkMemoryAllocateInfo();
+    info.allocationSize = req.size;
+    info.memoryTypeIndex = index;
+    if device_address {
+        let f = new_VkMemoryAllocateFlagsInfo();
+        f.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        info.pNext = put_VkMemoryAllocateFlagsInfo(arena, f);
+    }
+    let out: Vec<int> = [0];
+    check(vkAllocateMemory(gpu.device, info, 0, out), "vkAllocateMemory")?;
+    return Result::Ok(out[0]);
+}
+
+/// A 2D color view of `image`.
+fn create_view(int device, int image, int format) -> Result<int, VkError> {
+    let info = new_VkImageViewCreateInfo();
+    info.image = image;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = format;
+    info.subresourceRange = color_range();
+    let out: Vec<int> = [0];
+    check(vkCreateImageView(device, info, 0, out), "vkCreateImageView")?;
+    return Result::Ok(out[0]);
+}
+
+/// The single mip level and layer of a color image.
+fn color_range() -> VkImageSubresourceRange {
+    return { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, baseMipLevel: 0, levelCount: 1, baseArrayLayer: 0, layerCount: 1 };
+}
+
+/// A layout transition of the color image `image` from `old` to `new`.
+fn image_barrier(int image, int old, int new_layout, int src_stage, int src_access, int dst_stage, int dst_access) -> VkImageMemoryBarrier2 {
+    let b = new_VkImageMemoryBarrier2();
+    b.srcStageMask = src_stage;
+    b.srcAccessMask = src_access;
+    b.dstStageMask = dst_stage;
+    b.dstAccessMask = dst_access;
+    b.oldLayout = old;
+    b.newLayout = new_layout;
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = color_range();
+    return b;
+}
+
+/// A barrier over all of `buffer`.
+fn buffer_barrier(int buffer, int src_stage, int src_access, int dst_stage, int dst_access) -> VkBufferMemoryBarrier2 {
+    let b = new_VkBufferMemoryBarrier2();
+    b.srcStageMask = src_stage;
+    b.srcAccessMask = src_access;
+    b.dstStageMask = dst_stage;
+    b.dstAccessMask = dst_access;
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.buffer = buffer;
+    b.offset = 0;
+    b.size = VK_WHOLE_SIZE;
+    return b;
+}
+
+/// Records `images` and `buffers` as one `vkCmdPipelineBarrier2`.
+fn barriers(int cb, Vec<VkImageMemoryBarrier2> images, Vec<VkBufferMemoryBarrier2> buffers) {
+    let dep = new_VkDependencyInfo();
+    dep.imageMemoryBarrierCount = images.len();
+    dep.pImageMemoryBarriers = images;
+    dep.bufferMemoryBarrierCount = buffers.len();
+    dep.pBufferMemoryBarriers = buffers;
+    vkCmdPipelineBarrier2(cb, dep);
+}
+
+/// The copy region covering all of `image`, tightly packed in a buffer.
+fn image_copy(Image image) -> VkBufferImageCopy {
+    return {
+        bufferOffset: 0,
+        bufferRowLength: 0,
+        bufferImageHeight: 0,
+        imageSubresource: { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, mipLevel: 0, baseArrayLayer: 0, layerCount: 1 },
+        imageOffset: { x: 0, y: 0, z: 0 },
+        imageExtent: { width: image.width, height: image.height, depth: 1 },
+    };
+}
+
+/// Records a copy of all of `image` (in `TRANSFER_SRC_OPTIMAL`) into `buffer`.
+fn copy_image_to_buffer(int cb, Image image, Buffer buffer, int layout) {
+    vkCmdCopyImageToBuffer(cb, image.image, layout, buffer.buffer, 1, [image_copy(image)]);
+}
+
+/// Records a copy of `buffer` into all of `image` (in `TRANSFER_DST_OPTIMAL`).
+fn copy_buffer_to_image(int cb, Buffer buffer, Image image, int layout) {
+    vkCmdCopyBufferToImage(cb, buffer.buffer, image.image, layout, 1, [image_copy(image)]);
+}
+
+/// A shader module from SPIR-V `words` (as `vk::shaders` holds them).
+fn shader_module(int device, Vec<int> words) -> Result<int, VkError> {
+    let arena = Arena::new();
+    let info = new_VkShaderModuleCreateInfo();
+    info.codeSize = words.len() * 4;
+    info.pCode = arena.u32s(words);
+    let out: Vec<int> = [0];
+    check(vkCreateShaderModule(device, info, 0, out), "vkCreateShaderModule")?;
+    return Result::Ok(out[0]);
+}
+
+/// A command pool with one primary command buffer and a fence, for
+/// recording on the host and waiting for the result.
+class Commands {
+    pub device: int,
+    pub queue: int,
+    pub pool: int,
+    pub buffer: int,
+    pub fence: int,
+}
+
+impl Commands {
+    pub static fn create(Gpu gpu) -> Result<Commands, VkError> {
+        let device = gpu.device;
+        let pool_info = new_VkCommandPoolCreateInfo();
+        pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pool_info.queueFamilyIndex = gpu.queue_family;
+        let out: Vec<int> = [0];
+        check(vkCreateCommandPool(device, pool_info, 0, out), "vkCreateCommandPool")?;
+        let pool = out[0];
+        let alloc = new_VkCommandBufferAllocateInfo();
+        alloc.commandPool = pool;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc.commandBufferCount = 1;
+        check(vkAllocateCommandBuffers(device, alloc, out), "vkAllocateCommandBuffers")?;
+        let buffer = out[0];
+        check(vkCreateFence(device, new_VkFenceCreateInfo(), 0, out), "vkCreateFence")?;
+        return Result::Ok(new Commands(device, gpu.queue, pool, buffer, out[0]));
+    }
+
+    /// Resets the command buffer and begins a one-time recording; returns it.
+    pub fn begin() -> Result<int, VkError> {
+        check(vkResetCommandBuffer(self.buffer, 0), "vkResetCommandBuffer")?;
+        let info = new_VkCommandBufferBeginInfo();
+        info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(vkBeginCommandBuffer(self.buffer, info), "vkBeginCommandBuffer")?;
+        return Result::Ok(self.buffer);
+    }
+
+    /// Ends the recording and submits it with the fence; `waits` and
+    /// `signals` are semaphore infos (`semaphore_info`).
+    pub fn submit(Vec<VkSemaphoreSubmitInfo> waits, Vec<VkSemaphoreSubmitInfo> signals) -> Result<(), VkError> {
+        check(vkEndCommandBuffer(self.buffer), "vkEndCommandBuffer")?;
+        let cbi = new_VkCommandBufferSubmitInfo();
+        cbi.commandBuffer = self.buffer;
+        let submit = new_VkSubmitInfo2();
+        submit.waitSemaphoreInfoCount = waits.len();
+        submit.pWaitSemaphoreInfos = waits;
+        submit.commandBufferInfoCount = 1;
+        submit.pCommandBufferInfos = [cbi];
+        submit.signalSemaphoreInfoCount = signals.len();
+        submit.pSignalSemaphoreInfos = signals;
+        return check(vkQueueSubmit2(self.queue, 1, [submit], self.fence), "vkQueueSubmit2");
+    }
+
+    /// Waits for the last submission's fence, then resets it.
+    pub fn wait() -> Result<(), VkError> {
+        check(vkWaitForFences(self.device, 1, [self.fence], 1, WAIT_TIMEOUT), "vkWaitForFences")?;
+        return check(vkResetFences(self.device, 1, [self.fence]), "vkResetFences");
+    }
+
+    /// Ends, submits and waits for the recording.
+    pub fn run() -> Result<(), VkError> {
+        let none: Vec<VkSemaphoreSubmitInfo> = [];
+        self.submit(none, none)?;
+        return self.wait();
+    }
+
+    /// Frees the fence and the pool (and so the command buffer).
+    pub fn destroy() {
+        if self.pool != 0 {
+            vkDestroyFence(self.device, self.fence, 0);
+            vkDestroyCommandPool(self.device, self.pool, 0);
+            self.pool = 0;
+            self.fence = 0;
+            self.buffer = 0;
+        }
+    }
+}
+
+/// A binary semaphore.
+fn binary_semaphore(int device) -> Result<int, VkError> {
+    let out: Vec<int> = [0];
+    check(vkCreateSemaphore(device, new_VkSemaphoreCreateInfo(), 0, out), "vkCreateSemaphore")?;
+    return Result::Ok(out[0]);
+}
+
+/// A timeline semaphore starting at `value`.
+fn timeline_semaphore(int device, int value) -> Result<int, VkError> {
+    let arena = Arena::new();
+    let t = new_VkSemaphoreTypeCreateInfo();
+    t.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    t.initialValue = value;
+    let info = new_VkSemaphoreCreateInfo();
+    info.pNext = put_VkSemaphoreTypeCreateInfo(arena, t);
+    let out: Vec<int> = [0];
+    check(vkCreateSemaphore(device, info, 0, out), "vkCreateSemaphore")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_semaphore(int device, int semaphore) {
+    vkDestroySemaphore(device, semaphore, 0);
+}
+
+/// Waits on the host until timeline `semaphore` reaches `value`.
+fn wait_timeline(int device, int semaphore, int value) -> Result<(), VkError> {
+    let info = new_VkSemaphoreWaitInfo();
+    info.semaphoreCount = 1;
+    info.pSemaphores = [semaphore];
+    info.pValues = [value];
+    return check(vkWaitSemaphores(device, info, WAIT_TIMEOUT), "vkWaitSemaphores");
+}
+
+/// Sets timeline `semaphore` to `value` from the host.
+fn signal_timeline(int device, int semaphore, int value) -> Result<(), VkError> {
+    let info = new_VkSemaphoreSignalInfo();
+    info.semaphore = semaphore;
+    info.value = value;
+    return check(vkSignalSemaphore(device, info), "vkSignalSemaphore");
+}
+
+/// Timeline `semaphore`'s current value.
+fn timeline_value(int device, int semaphore) -> Result<int, VkError> {
+    let out: Vec<int> = [0];
+    check(vkGetSemaphoreCounterValue(device, semaphore, out), "vkGetSemaphoreCounterValue")?;
+    return Result::Ok(out[0]);
+}
+
+/// A semaphore wait or signal for `Commands::submit`: `value` is the
+/// timeline value (0 for a binary semaphore), `stage` a `VK_PIPELINE_STAGE_2_*`.
+fn semaphore_info(int semaphore, int value, int stage) -> VkSemaphoreSubmitInfo {
+    let s = new_VkSemaphoreSubmitInfo();
+    s.semaphore = semaphore;
+    s.value = value;
+    s.stageMask = stage;
+    return s;
+}
