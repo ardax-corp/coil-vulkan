@@ -10,3 +10,5 @@ smoke.bin
 unit.bin
 target/
 coil.lock
+gen/vk.xml
+build/

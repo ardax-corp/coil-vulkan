@@ -1,77 +1,79 @@
-use sdl::{Window, Event, create_vulkan, quit};
-use vk::{Context, from_window, init, shutdown, available};
-use clock::{sleep_ms};
-use io::{stdout, write};
-use string::{format, to_bytes};
+// Clears an SDL3 window to a shifting color each frame, through
+// vk::present. Quits on close, or after a few frames when CI is set.
 
-fn must_unit(Result r) {
-    match r {
-        Result::Ok(_) => {},
-        Result::Err(_) => panic "expected Ok",
-    };
-}
+use io::sync::println;
+use env::var;
+use clock::sleep_ms;
+use sdl3::app::Sdl;
+use sdl3::app::INIT_VIDEO;
+use sdl3::video::Window;
+use sdl3::video::WINDOW_VULKAN;
+use sdl3::video::WINDOW_RESIZABLE;
+use sdl3::events::Events;
+use sdl3::events::Event;
+use vk::present::from_window;
 
-fn is_quit(Event ev) -> bool {
-    return match ev {
-        Event::Quit => true,
-        default => false,
-    };
+/// Drains the event queue: whether it held a quit.
+fn quit_requested() -> bool {
+    let quit = false;
+    let more = true;
+    while more {
+        match Events::poll() {
+            Option::Some(Event::Quit) => {
+                quit = true;
+            },
+            Option::Some(_) => {},
+            Option::None => {
+                more = false;
+            },
+        }
+    }
+    return quit;
 }
 
 fn main() {
-    must_unit(init());
-    if available() == false {
-        write(stdout(), to_bytes(format("%s", "skip: no vulkan icd/device\n")));
-        shutdown();
-        quit();
+    let ci = var("CI").is_ok();
+    if Sdl::init(INIT_VIDEO).is_err() {
+        let _ = println("skip: no SDL video");
         return;
     }
-    let win_r = create_vulkan("coil-vulkan clear", 320, 240);
-    let win = match win_r {
+    let window = match Window::create(
+        "coil-vulkan clear",
+        320,
+        240,
+        WINDOW_VULKAN | WINDOW_RESIZABLE,
+    ) {
         Result::Ok(w) => w,
-        Result::Err(_) => {
-            write(stdout(), to_bytes(format("%s", "skip: sdl vulkan window (need display + ICD)\n")));
-            shutdown();
-            quit();
+        Result::Err(e) => {
+            let _ = println("skip: " + e);
+            Sdl::quit();
             return;
         },
     };
-    let ctx_r = from_window(win.handle);
-    let ctx = match ctx_r {
+    let ctx = match from_window(window.ptr) {
         Result::Ok(c) => c,
-        Result::Err(_) => {
-            write(stdout(), to_bytes(format("%s", "skip: vulkan context\n")));
-            win.drop();
-            shutdown();
-            quit();
+        Result::Err(e) => {
+            let _ = println("skip: " + e.message());
+            window.close();
+            Sdl::quit();
             return;
         },
     };
-    let frames = 0;
-    while frames < 8 {
-        match win.poll() {
-            Result::Ok(ev) => {
-                if is_quit(ev) {
-                    break;
-                }
-            },
-            Result::Err(_) => {
-                break;
-            },
-        };
-        let g = (frames * 20) % 256;
+    let frame = 0;
+    while !quit_requested() && (!ci || frame < 8) {
+        let g = (frame * 4) % 256;
         match ctx.clear_present(32, g, 96, 255) {
             Result::Ok(_) => {},
-            Result::Err(_) => {
+            Result::Err(e) => {
+                let _ = println(e.message());
                 break;
             },
-        };
+        }
+        frame = frame + 1;
         sleep_ms(16);
-        frames = frames + 1;
     }
-    ctx.drop();
-    win.drop();
-    shutdown();
-    quit();
-    write(stdout(), to_bytes(format("%s", "ok\n")));
+    ctx.destroy();
+    window.close();
+    Sdl::quit();
+    let _ = println("ok");
 }

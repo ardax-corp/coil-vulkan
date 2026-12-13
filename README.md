@@ -1,111 +1,89 @@
 # coil-vulkan
 
-Vulkan present path for [Coil](https://github.com/ardax-corp/coil-lang) using [coil-sdl](https://github.com/ardax-corp/coil-sdl) for window/WSI. Package-native FFI (`extern "vk"`). Not coil-lang HostInvoke. Not a full Vulkan binding.
+Vulkan 1.3 for [Coil](https://github.com/ardax-corp/coil-lang), called
+directly: `vk::sys` is generated from the Vulkan registry (`vk.xml`), and
+coil loads the Vulkan loader itself (`extern "vulkan"`). There is no C shim
+and nothing to build.
 
-v1 creates an instance, picks a graphics+present queue, builds a swapchain from an SDL `VkSurfaceKHR`, and can **clear + present**, upload RGBA, or draw a **hard-coded triangle / colored quad** through a tiny graphics pipeline. Event polling stays on coil-sdl.
+On top of the binding:
 
-## Status
+| Module | What it gives |
+|--------|---------------|
+| `vk::sys` | Every Vulkan 1.3 core struct, enum, flag and command, plus tables for the optional extensions (`AccelerationStructureKHR::load(device)`, `MeshShaderEXT`, `DebugUtilsEXT`, `PipelineExecutablePropertiesKHR`, `HeadlessSurfaceEXT`, …) |
+| `vk::gpu` | `Gpu::create(options)`: instance, validation layer + messenger, device with dynamic rendering, synchronization2, timeline semaphores, buffer device address and descriptor indexing; object names and command labels |
+| `vk::resources` | `Buffer`, `Image`, `Commands`, sync2 barriers, copies, binary and timeline semaphores |
+| `vk::pipeline` | Descriptor sets, pipeline layouts, push constants, compute and dynamic-rendering graphics pipelines, timestamp queries |
+| `vk::accel` | Bottom- and top-level acceleration structures for ray queries |
+| `vk::swapchain` | Swapchain with present modes, resize, minimize and frames in flight |
+| `vk::present` | An SDL3 window's `Context`: `clear_present`, `present_rgba`, `draw_triangle`, `draw_quad`, `set_vsync`, `set_present_mode` |
+| `vk::mem` | C memory (`Arena`) for pNext chains and mapped memory |
+| `vk::shaders` | The SPIR-V of `shaders/` (examples and tests) |
 
-v1 — `init` / `available` / `from_window` / `clear_present` / `present_rgba` / `draw_triangle` / `draw_quad` / `set_vsync` / `set_present_mode`.
-
-## How it uses coil-sdl
-
-This package does **not** open windows. coil-sdl owns the window lifecycle:
-
-1. `sdl.create_vulkan(title, w, h)` — `SDL_WINDOW_VULKAN` (no SDL renderer)
-2. coil-vulkan reads `SDL_Vulkan_GetInstanceExtensions` and `SDL_Vulkan_CreateSurface` through coil-sdl's C ABI
-3. coil-vulkan owns `VkInstance` / device / swapchain / present
-4. `win.poll()` remains the event loop
-
-Blit windows (`sdl.create`) are not valid Vulkan surfaces.
-
-**coil-sdl pin:** `8a14390188164bdf7cb6a48b62e1563d3b0aa72e` on `main` (GetWindowSize / poll Other / examples-ci). See [docs/consume.md](docs/consume.md).
-
-## Requirements
-
-- coil-lang with finalizers (inherent `fn drop()`)
-- libffi
-- C11 toolchain
-- **Vulkan** headers + loader (`libvulkan-dev`, MoltenVK / Vulkan SDK, or MSYS2 `mingw-w64-x86_64-vulkan-devel`)
-- **coil-sdl** with Vulkan WSI, built (`libsdl`) and on `--ffi-search-path`
-- SDL2 with Vulkan enabled (already required to build coil-sdl)
-
-### Display / GPU
-
-A real present needs:
-
-- A display (X11/Wayland, Cocoa, Win32) — SDL dummy **cannot** create a Vulkan window
-- A Vulkan ICD (GPU driver, MoltenVK, or lavapipe / `mesa-vulkan-drivers`)
-
-Without an ICD: native **compile** still succeeds if headers/loader are present. `available()` is false; `make smoke`, `make test`, and `make examples-ci` **skip** present and exit 0. `make smoke` also runs headless `native/unit` checks (extent reject / fence hang / present-mode pick) that do not need a display.
-
-Present returns `Swapchain` while the window is minimized (`0×0` current extent) instead of creating an invalid swapchain. Retry after restore.
-
-macOS: MoltenVK if you want runtime; otherwise document-and-skip (CI does this). Windows: best-effort compile; runtime soft-skip is OK.
-
-## Quick start
-
-Sibling checkout (working consume path):
-
-```bash
-# next to this repo
-# git clone https://github.com/ardax-corp/coil-sdl.git
-# (WSI pin — see docs/consume.md)
-make -C ../coil-sdl
-make                    # native/libvk.{so,dylib,dll}
-make smoke              # C ABI; skips present without ICD
-make test               # coil harness (needs coil on PATH)
-make examples-ci        # demos; soft-skip without ICD (needs sibling coil-sdl)
-```
+Windows come from [coil-sdl](https://github.com/ardax-corp/coil-sdl)'s
+`sdl3::` bindings (`SDL_Vulkan_CreateSurface`).
 
 ```coil
-use sdl::{create_vulkan};
-use vk::{init, from_window};
+use sdl3::app::{Sdl, INIT_VIDEO};
+use sdl3::video::{Window, WINDOW_VULKAN, WINDOW_RESIZABLE};
+use vk::present::{from_window};
 
-init()?;
-let win = create_vulkan("hi", 640, 480)?;
-let ctx = from_window(win.handle)?;
-ctx.clear_present(0, 0, 32, 255)?;
-ctx.present_rgba(pixels, w, h)?;
+fn main() -> Result<(), string> {
+    Sdl::init(INIT_VIDEO)?;
+    let window = Window::create("demo", 800, 600, WINDOW_VULKAN | WINDOW_RESIZABLE)?;
+    let ctx = match from_window(window.ptr) {
+        Result::Ok(c) => c,
+        Result::Err(e) => {
+            return Result::Err(e.message());
+        },
+    };
+    let _ = ctx.clear_present(30, 60, 90, 255);
+    ctx.destroy();
+    window.close();
+    Sdl::quit();
+    return Result::Ok(());
+}
 ```
-
-Demos (need display + ICD locally; print `skip:` without ICD/window):
-
-```bash
-FLAGS='--allow-env --allow-dload vk --allow-dload sdl --dload-trusted vk --dload-trusted sdl
-  --ffi-search-path native --ffi-search-path ../coil-sdl/native --root ../coil-sdl/src'
-coil $FLAGS examples/clear_loop.coil
-coil $FLAGS examples/mandelbrot.coil
-coil $FLAGS examples/triangle.coil
-# COIL_VK_MODE=quad  — colored fullscreen quad instead of the triangle
-```
-
-Demos print avg FPS (`clock::mono_nanos` + `sdl.ticks_ms`) and quit on Quit / Esc. `COIL_VK_FRAMES` / `COIL_VK_SECONDS` cap the run. Locally, mandelbrot/triangle call `ctx.set_vsync(false)` (prefer IMMEDIATE, then MAILBOX, then FIFO) so FPS is not capped; CI leaves the default (MAILBOX then FIFO). The triangle demo draws through a render-pass pipeline (embedded SPIR-V), not `clear_present` / `present_rgba`.
-
-The Mandelbrot demo **skips `fill_mandel` when zoom/center is unchanged** (default `COIL_VK_MANDEL_HOLD=3`, matching coil-sdl) but **presents every frame** from the last RGBA buffer. Same knobs as coil-sdl, with a `COIL_VK_` prefix:
-
-| Env | Default | Role |
-|-----|---------|------|
-| `COIL_VK_MANDEL_EVERY` | `1` | recompute cadence (`0` = fill once then reuse) |
-| `COIL_VK_MANDEL_HOLD` | `3` | hold the same view for N presents (`0` = static) |
-
-## API pointers
-
-| Coil | Role |
-|------|------|
-| `init` / `shutdown` | loader bookkeeping |
-| `available()` | instance + ≥1 physical device |
-| `from_window(win.handle)` | instance / surface / device / swapchain |
-| `ctx.clear_present(r,g,b,a)` | clear swapchain image + present |
-| `ctx.present_rgba(Vec<byte>, w, h)` | upload RGBA in one `rgba_push_n` + present |
-| `ctx.draw_triangle()` | RGB triangle (embedded SPIR-V) + present |
-| `ctx.draw_quad(r,g,b,a)` | fullscreen colored quad + present |
-| `ctx.set_vsync(bool)` | off → IMMEDIATE/MAILBOX/FIFO; on → FIFO (recreates swapchain) |
-| `ctx.set_present_mode` | `Immediate` / `Mailbox` / `Fifo` (fallback FIFO) |
-| `sdl` `poll` | events (`Quit` / keys / mouse) |
 
 See [docs/api.md](docs/api.md) and [docs/consume.md](docs/consume.md).
 
-## License
+## Requirements
 
-MIT — see [LICENSE](LICENSE).
+- coil from current `main` / `edge` (callbacks during runtime extern calls,
+  extern structs across modules: coil-lang #3311)
+- The Vulkan loader, with its development symlink on Linux
+  (`libvulkan-dev`: coil looks for `libvulkan.so`), and a Vulkan 1.3 driver
+  (a GPU driver, MoltenVK, or Mesa's lavapipe for CPU rendering)
+- SDL3 for `vk::present` (Ubuntu has no package yet: build it, or use
+  `make -C ../coil-sdl sdl3`)
+- Optional: `vulkan-validationlayers` (`GpuOptions.validation`)
+
+## Developing
+
+```bash
+make test            # headless + swapchain tests, then present (SDL3 offscreen)
+make examples-ci     # the examples, a few frames each
+make gen-check       # vk::sys matches the pinned vk.xml
+make shaders-check   # vk::shaders matches shaders/ (glslang)
+make layout-check    # vk::sys struct layouts against the C headers
+```
+
+`make gen` fetches the pinned `vk.xml` (Vulkan-Headers v1.3.275, checked
+against `gen/vk.xml.sha256`) and regenerates `src/vk/sys.coil` and
+`native/layout_check.c`; `make shaders` recompiles `shaders/`.
+
+`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` picks lavapipe,
+as CI does.
+
+## Status and limits
+
+- Tested on Linux with lavapipe and the validation layer: headless
+  rendering, compute, timestamps, timeline semaphores, buffer device
+  address, mesh shaders, ray queries, debug names; a swapchain on
+  `VK_EXT_headless_surface`; `vk::present` and the examples on SDL3's
+  offscreen video driver.
+- **Not yet run on a real GPU or a real window**, nor on macOS or Windows.
+- Windows: `vk::mem` copies memory with C library functions it resolves
+  through the Vulkan loader (`vulkan-1.dll`), which Windows does not
+  re-export; it needs a fix before `vk::mem` works there.
+- `VK_KHR_pipeline_executable_properties` is bound but untested (lavapipe
+  lacks it).

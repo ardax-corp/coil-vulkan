@@ -1,0 +1,76 @@
+// vk::present on an SDL3 window. CI runs it with SDL_VIDEODRIVER=offscreen,
+// whose Vulkan surfaces are VK_EXT_headless_surface ones, on lavapipe.
+// Without a Vulkan-capable video driver (the dummy one) it checks that
+// from_window fails cleanly.
+
+use tests::assert;
+use sdl3::app::Sdl;
+use sdl3::app::INIT_VIDEO;
+use sdl3::video::Window;
+use sdl3::video::WINDOW_VULKAN;
+use sdl3::video::WINDOW_RESIZABLE;
+use vk::gpu::validation_errors;
+use vk::present::Context;
+use vk::present::PresentMode;
+use vk::present::from_window;
+
+fn pattern(int w, int h) -> Vec<byte> {
+    let px: Vec<byte> = [];
+    for i in 0..w * h {
+        px.push((i % 256) as byte);
+        px.push(0 as byte);
+        px.push(255 as byte);
+        px.push(255 as byte);
+    }
+    return px;
+}
+
+test("the v1 present calls draw into an SDL3 window") {
+    assert!(Sdl::init(INIT_VIDEO).is_ok());
+    let window = match Window::create(
+        "coil-vulkan present test",
+        96,
+        64,
+        WINDOW_VULKAN | WINDOW_RESIZABLE,
+    ) {
+        Result::Ok(w) => w,
+        Result::Err(e) => {
+            // The dummy driver refuses Vulkan windows.
+            assert!(Sdl::video_driver() != "offscreen", e);
+            Sdl::quit();
+            return;
+        },
+    };
+    let before = validation_errors();
+    let ctx = match from_window(window.ptr) {
+        Result::Ok(c) => c,
+        Result::Err(e) => {
+            // No Vulkan on this video driver: a clean error, no crash.
+            assert!(Sdl::video_driver() != "offscreen", e.message());
+            window.close();
+            Sdl::quit();
+            return;
+        },
+    };
+    assert!(ctx.width().is_ok());
+    for i in 0..3 {
+        assert!(ctx.clear_present(30, 60, 90, 255).is_ok());
+        assert!(ctx.draw_triangle().is_ok());
+        assert!(ctx.draw_quad(255, 128, 0, 255).is_ok());
+        assert!(ctx.present_rgba(pattern(8, 8), 8, 8).is_ok());
+    }
+    assert!(ctx.set_vsync(false).is_ok());
+    assert!(ctx.clear_present(0, 0, 0, 255).is_ok());
+    assert!(ctx.set_present_mode(PresentMode::Fifo).is_ok());
+    assert!(ctx.clear_present(0, 0, 0, 255).is_ok());
+    assert!(ctx.present_rgba(pattern(2, 2), 3, 3).is_err());
+    ctx.destroy();
+    assert!(ctx.clear_present(0, 0, 0, 255).is_err());
+    assert!(validation_errors() == before);
+    window.close();
+    Sdl::quit();
+}
+
+test("a zero window is an error") {
+    assert!(from_window(0).is_err());
+}

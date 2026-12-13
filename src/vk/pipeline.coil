@@ -1,0 +1,373 @@
+// Pipelines, layouts and descriptor sets on top of `vk::sys`. The graphics
+// pipeline here is the common case for dynamic rendering: no render pass,
+// dynamic viewport and scissor, no vertex buffers (vertices come from the
+// shader or a buffer address), no blending, no depth.
+
+use vk::mem::Arena;
+use vk::util::VkError;
+use vk::util::check;
+use vk::sys::VkDescriptorSetLayoutBinding;
+use vk::sys::VkPushConstantRange;
+use vk::sys::VkDescriptorPoolSize;
+use vk::sys::VkPipelineShaderStageCreateInfo;
+use vk::sys::VkViewport;
+use vk::sys::VkRect2D;
+use vk::sys::VkPipelineColorBlendAttachmentState;
+use vk::sys::new_VkDescriptorSetLayoutCreateInfo;
+use vk::sys::new_VkPipelineLayoutCreateInfo;
+use vk::sys::put_VkPushConstantRange_array;
+use vk::sys::new_VkPipelineShaderStageCreateInfo;
+use vk::sys::new_VkComputePipelineCreateInfo;
+use vk::sys::new_VkGraphicsPipelineCreateInfo;
+use vk::sys::new_VkPipelineVertexInputStateCreateInfo;
+use vk::sys::new_VkPipelineInputAssemblyStateCreateInfo;
+use vk::sys::new_VkPipelineViewportStateCreateInfo;
+use vk::sys::new_VkPipelineRasterizationStateCreateInfo;
+use vk::sys::new_VkPipelineMultisampleStateCreateInfo;
+use vk::sys::new_VkPipelineColorBlendStateCreateInfo;
+use vk::sys::new_VkPipelineColorBlendAttachmentState;
+use vk::sys::new_VkPipelineDynamicStateCreateInfo;
+use vk::sys::new_VkPipelineRenderingCreateInfo;
+use vk::sys::put_VkPipelineRenderingCreateInfo;
+use vk::sys::new_VkDescriptorPoolCreateInfo;
+use vk::sys::new_VkDescriptorSetAllocateInfo;
+use vk::sys::new_VkWriteDescriptorSet;
+use vk::sys::new_VkQueryPoolCreateInfo;
+use vk::sys::new_VkWriteDescriptorSetAccelerationStructureKHR;
+use vk::sys::put_VkWriteDescriptorSetAccelerationStructureKHR;
+use vk::sys::vkCreateDescriptorSetLayout;
+use vk::sys::vkDestroyDescriptorSetLayout;
+use vk::sys::vkCreatePipelineLayout;
+use vk::sys::vkDestroyPipelineLayout;
+use vk::sys::vkCreateComputePipelines;
+use vk::sys::vkCreateGraphicsPipelines;
+use vk::sys::vkDestroyPipeline;
+use vk::sys::vkCreateDescriptorPool;
+use vk::sys::vkDestroyDescriptorPool;
+use vk::sys::vkAllocateDescriptorSets;
+use vk::sys::vkUpdateDescriptorSets;
+use vk::sys::vkCmdPushConstants;
+use vk::sys::vkCmdSetViewport;
+use vk::sys::vkCmdSetScissor;
+use vk::sys::vkCreateQueryPool;
+use vk::sys::vkDestroyQueryPool;
+use vk::sys::vkGetQueryPoolResults;
+use vk::sys::VkCopyDescriptorSet;
+use vk::sys::VK_SHADER_STAGE_COMPUTE_BIT;
+use vk::sys::VK_SHADER_STAGE_VERTEX_BIT;
+use vk::sys::VK_SHADER_STAGE_FRAGMENT_BIT;
+use vk::sys::VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+use vk::sys::VK_POLYGON_MODE_FILL;
+use vk::sys::VK_CULL_MODE_NONE;
+use vk::sys::VK_FRONT_FACE_COUNTER_CLOCKWISE;
+use vk::sys::VK_SAMPLE_COUNT_1_BIT;
+use vk::sys::VK_DYNAMIC_STATE_VIEWPORT;
+use vk::sys::VK_DYNAMIC_STATE_SCISSOR;
+use vk::sys::VK_FORMAT_UNDEFINED;
+use vk::sys::VK_COLOR_COMPONENT_R_BIT;
+use vk::sys::VK_COLOR_COMPONENT_G_BIT;
+use vk::sys::VK_COLOR_COMPONENT_B_BIT;
+use vk::sys::VK_COLOR_COMPONENT_A_BIT;
+use vk::sys::VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+use vk::sys::VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+use vk::sys::VK_QUERY_TYPE_TIMESTAMP;
+use vk::sys::VK_QUERY_RESULT_64_BIT;
+use vk::sys::VK_QUERY_RESULT_WAIT_BIT;
+
+/// One binding of a descriptor set layout: `count` descriptors of `kind`
+/// (`VK_DESCRIPTOR_TYPE_*`) seen by `stages` (`VK_SHADER_STAGE_*`).
+fn binding(int index, int kind, int count, int stages) -> VkDescriptorSetLayoutBinding {
+    return {
+        binding: index,
+        descriptorType: kind,
+        descriptorCount: count,
+        stageFlags: stages,
+        pImmutableSamplers: [],
+    };
+}
+
+/// A descriptor set layout of `bindings`.
+fn descriptor_set_layout(
+    int device,
+    Vec<VkDescriptorSetLayoutBinding> bindings,
+) -> Result<int, VkError> {
+    let info = new_VkDescriptorSetLayoutCreateInfo();
+    info.bindingCount = bindings.len();
+    info.pBindings = bindings;
+    let out: Vec<int> = [0];
+    check(vkCreateDescriptorSetLayout(device, info, 0, out), "vkCreateDescriptorSetLayout")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_descriptor_set_layout(int device, int layout) {
+    vkDestroyDescriptorSetLayout(device, layout, 0);
+}
+
+/// A push constant range of `size` bytes from offset 0 for `stages`.
+fn push_range(int stages, int size) -> VkPushConstantRange {
+    return { stageFlags: stages, offset: 0, size: size };
+}
+
+/// A pipeline layout of `set_layouts` and push constant `ranges`.
+fn pipeline_layout(
+    int device,
+    Vec<int> set_layouts,
+    Vec<VkPushConstantRange> ranges,
+) -> Result<int, VkError> {
+    let arena = Arena::new();
+    let info = new_VkPipelineLayoutCreateInfo();
+    info.setLayoutCount = set_layouts.len();
+    if set_layouts.len() > 0 {
+        info.pSetLayouts = arena.u64s(set_layouts);
+    }
+    info.pushConstantRangeCount = ranges.len();
+    if ranges.len() > 0 {
+        info.pPushConstantRanges = put_VkPushConstantRange_array(arena, ranges);
+    }
+    let out: Vec<int> = [0];
+    check(vkCreatePipelineLayout(device, info, 0, out), "vkCreatePipelineLayout")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_pipeline_layout(int device, int layout) {
+    vkDestroyPipelineLayout(device, layout, 0);
+}
+
+/// A shader stage running `entry` of `module` at `stage` (`VK_SHADER_STAGE_*`).
+fn stage(int stage, int module, string entry) -> VkPipelineShaderStageCreateInfo {
+    let s = new_VkPipelineShaderStageCreateInfo();
+    s.stage = stage;
+    s.module = module;
+    s.pName = entry;
+    return s;
+}
+
+/// A compute pipeline running `main` of `module` with `layout`.
+fn compute_pipeline(int device, int layout, int module) -> Result<int, VkError> {
+    let info = new_VkComputePipelineCreateInfo();
+    info.stage = stage(VK_SHADER_STAGE_COMPUTE_BIT, module, "main");
+    info.layout = layout;
+    info.basePipelineIndex = -1;
+    let out: Vec<int> = [0];
+    check(vkCreateComputePipelines(device, 0, 1, [info], 0, out), "vkCreateComputePipelines")?;
+    return Result::Ok(out[0]);
+}
+
+/// A graphics pipeline for dynamic rendering into attachments of
+/// `color_formats`: `main` of `vertex` and `fragment`, triangle lists, no
+/// vertex buffers, no culling, no blending, dynamic viewport and scissor.
+fn graphics_pipeline(
+    int device,
+    int layout,
+    int vertex,
+    int fragment,
+    Vec<int> color_formats,
+) -> Result<int, VkError> {
+    return graphics_pipeline_stages(
+        device,
+        layout,
+        [
+            stage(VK_SHADER_STAGE_VERTEX_BIT, vertex, "main"),
+            stage(VK_SHADER_STAGE_FRAGMENT_BIT, fragment, "main"),
+        ],
+        color_formats,
+    );
+}
+
+/// `graphics_pipeline` with its own `stages`: a task and mesh shader
+/// pipeline (`VK_EXT_mesh_shader`), say, which ignores the vertex input
+/// and input assembly state.
+fn graphics_pipeline_stages(
+    int device,
+    int layout,
+    Vec<VkPipelineShaderStageCreateInfo> stages,
+    Vec<int> color_formats,
+) -> Result<int, VkError> {
+    let arena = Arena::new();
+    let rendering = new_VkPipelineRenderingCreateInfo();
+    rendering.colorAttachmentCount = color_formats.len();
+    rendering.pColorAttachmentFormats = arena.u32s(color_formats);
+    rendering.depthAttachmentFormat = VK_FORMAT_UNDEFINED;
+    rendering.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+    let input = new_VkPipelineInputAssemblyStateCreateInfo();
+    input.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    let viewport = new_VkPipelineViewportStateCreateInfo();
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    let raster = new_VkPipelineRasterizationStateCreateInfo();
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0 as float32;
+    let multisample = new_VkPipelineMultisampleStateCreateInfo();
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    let attachment = new_VkPipelineColorBlendAttachmentState();
+    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    let attachments: Vec<VkPipelineColorBlendAttachmentState> = [];
+    for f in color_formats {
+        attachments.push(attachment);
+    }
+    let blend = new_VkPipelineColorBlendStateCreateInfo();
+    blend.attachmentCount = attachments.len();
+    blend.pAttachments = attachments;
+    let dynamic = new_VkPipelineDynamicStateCreateInfo();
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
+    let info = new_VkGraphicsPipelineCreateInfo();
+    info.pNext = put_VkPipelineRenderingCreateInfo(arena, rendering);
+    info.stageCount = stages.len();
+    info.pStages = stages;
+    info.pVertexInputState = [new_VkPipelineVertexInputStateCreateInfo()];
+    info.pInputAssemblyState = [input];
+    info.pViewportState = [viewport];
+    info.pRasterizationState = [raster];
+    info.pMultisampleState = [multisample];
+    info.pColorBlendState = [blend];
+    info.pDynamicState = [dynamic];
+    info.layout = layout;
+    info.basePipelineIndex = -1;
+    let out: Vec<int> = [0];
+    check(vkCreateGraphicsPipelines(device, 0, 1, [info], 0, out), "vkCreateGraphicsPipelines")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_pipeline(int device, int pipeline) {
+    vkDestroyPipeline(device, pipeline, 0);
+}
+
+/// Sets the viewport and scissor to `width` x `height` at the origin.
+fn set_viewport(int cb, int width, int height) {
+    let v: VkViewport = {
+        x: 0.0 as float32,
+        y: 0.0 as float32,
+        width: width as float32,
+        height: height as float32,
+        minDepth: 0.0 as float32,
+        maxDepth: 1.0 as float32,
+    };
+    vkCmdSetViewport(cb, 0, 1, [v]);
+    let r: VkRect2D = { offset: { x: 0, y: 0 }, extent: { width: width, height: height } };
+    vkCmdSetScissor(cb, 0, 1, [r]);
+}
+
+/// Pushes `words` as `uint32` push constants from offset 0.
+fn push_u32s(int cb, int layout, int stages, Vec<int> words) {
+    let b: Vec<byte> = [];
+    for w in words {
+        b.push((w & 255) as byte);
+        b.push(((w >> 8) & 255) as byte);
+        b.push(((w >> 16) & 255) as byte);
+        b.push(((w >> 24) & 255) as byte);
+    }
+    vkCmdPushConstants(cb, layout, stages, 0, b.len(), b);
+}
+
+/// Pushes `bytes` as push constants from offset 0.
+fn push_bytes(int cb, int layout, int stages, Vec<byte> bytes) {
+    vkCmdPushConstants(cb, layout, stages, 0, bytes.len(), bytes);
+}
+
+/// A descriptor pool for `max_sets` sets drawing on `sizes`.
+fn descriptor_pool(
+    int device,
+    Vec<VkDescriptorPoolSize> sizes,
+    int max_sets,
+) -> Result<int, VkError> {
+    let info = new_VkDescriptorPoolCreateInfo();
+    info.maxSets = max_sets;
+    info.poolSizeCount = sizes.len();
+    info.pPoolSizes = sizes;
+    let out: Vec<int> = [0];
+    check(vkCreateDescriptorPool(device, info, 0, out), "vkCreateDescriptorPool")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_descriptor_pool(int device, int pool) {
+    vkDestroyDescriptorPool(device, pool, 0);
+}
+
+/// One descriptor set of `layout` from `pool`.
+fn allocate_set(int device, int pool, int layout) -> Result<int, VkError> {
+    let info = new_VkDescriptorSetAllocateInfo();
+    info.descriptorPool = pool;
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = [layout];
+    let out: Vec<int> = [0];
+    check(vkAllocateDescriptorSets(device, info, out), "vkAllocateDescriptorSets")?;
+    return Result::Ok(out[0]);
+}
+
+/// Points binding `index` of `set` at all of storage buffer `buffer`.
+fn write_storage_buffer(int device, int set, int index, int buffer) {
+    let w = new_VkWriteDescriptorSet();
+    w.dstSet = set;
+    w.dstBinding = index;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    w.pBufferInfo = [{ buffer: buffer, offset: 0, range: -1 }];
+    let copies: Vec<VkCopyDescriptorSet> = [];
+    vkUpdateDescriptorSets(device, 1, [w], 0, copies);
+}
+
+/// Points binding `index` of `set` at acceleration structure `accel`
+/// (`VK_KHR_acceleration_structure`).
+fn write_accel_structure(int device, int set, int index, int accel) {
+    let arena = Arena::new();
+    let a = new_VkWriteDescriptorSetAccelerationStructureKHR();
+    a.accelerationStructureCount = 1;
+    a.pAccelerationStructures = arena.u64s([accel]);
+    let w = new_VkWriteDescriptorSet();
+    w.pNext = put_VkWriteDescriptorSetAccelerationStructureKHR(arena, a);
+    w.dstSet = set;
+    w.dstBinding = index;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    let copies: Vec<VkCopyDescriptorSet> = [];
+    vkUpdateDescriptorSets(device, 1, [w], 0, copies);
+}
+
+/// A pool of `count` timestamp queries.
+fn timestamp_pool(int device, int count) -> Result<int, VkError> {
+    let info = new_VkQueryPoolCreateInfo();
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = count;
+    let out: Vec<int> = [0];
+    check(vkCreateQueryPool(device, info, 0, out), "vkCreateQueryPool")?;
+    return Result::Ok(out[0]);
+}
+
+fn destroy_query_pool(int device, int pool) {
+    vkDestroyQueryPool(device, pool, 0);
+}
+
+/// The 64-bit results of queries `first` to `first + count - 1`, waiting
+/// for them.
+fn query_results(int device, int pool, int first, int count) -> Result<Vec<int>, VkError> {
+    let b: Vec<byte> = [];
+    for i in 0..count * 8 {
+        b.push(0 as byte);
+    }
+    check(
+        vkGetQueryPoolResults(
+            device,
+            pool,
+            first,
+            count,
+            count * 8,
+            b,
+            8,
+            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT,
+        ),
+        "vkGetQueryPoolResults",
+    )?;
+    let out: Vec<int> = [];
+    for i in 0..count {
+        let v = 0;
+        for k in 0..8 {
+            v = v | ((b[i * 8 + k] as int) << (8 * k));
+        }
+        out.push(v);
+    }
+    return Result::Ok(out);
+}

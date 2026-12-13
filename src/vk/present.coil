@@ -1,0 +1,165 @@
+// vk::present — Vulkan in an SDL3 window, with nothing to set up: the
+// v1 present API, now in Coil on vk::sys and vk::swapchain (no C shim).
+//
+//     let window = Window::create("demo", 800, 600, WINDOW_VULKAN | WINDOW_RESIZABLE)?;
+//     let ctx = Context::from_window(window.ptr)?;
+//     ctx.clear_present(30, 60, 90, 255)?;
+//
+// Each drawing call acquires the next swapchain image, draws, and presents
+// it. Resizes are followed; a minimized window skips frames. For more than
+// these calls, use `ctx.gpu` and `ctx.swapchain.frame(...)` directly.
+
+use sdl3::vulkan::Vulkan;
+use sdl3::sys::SDL_GetWindowSizeInPixels;
+use sdl3::sys::SDL_GetWindowFlags;
+use sdl3::sys::zeros;
+use sdl3::sys::i32_at;
+use vk::gpu::Gpu;
+use vk::gpu::GpuOptions;
+use vk::util::VkError;
+use vk::swapchain::Swapchain;
+use vk::sys::VK_PRESENT_MODE_FIFO_KHR;
+
+pub use vk::swapchain::PresentMode;
+
+/// `SDL_WINDOW_MINIMIZED`.
+const WINDOW_MINIMIZED: int = 64;
+
+/// A window's Gpu and swapchain.
+class Context {
+    pub gpu: Gpu,
+    pub swapchain: Swapchain,
+    /// The `SDL_Window *` (`Window.ptr`); 0 once destroyed.
+    pub window: int,
+}
+
+/// A Context for SDL3 window `window` (`Window.ptr`, made with
+/// `WINDOW_VULKAN`): an instance with the window system's extensions,
+/// the window's surface, a Vulkan 1.3 device that can present to it, and a
+/// FIFO (vsync) swapchain. Validation is on when the layer is installed.
+fn from_window(int window) -> Result<Context, VkError> {
+    if window == 0 {
+        return Result::Err(new VkError(-7, "from_window: no window"));
+    }
+    let exts = match Vulkan::instance_extensions() {
+        Result::Ok(e) => e,
+        Result::Err(e) => {
+            return Result::Err(new VkError(-4, e));
+        },
+    };
+    let options = GpuOptions::headless("coil-vulkan");
+    options.instance_extensions = exts;
+    options.present = true;
+    let make_surface = fn (int instance) use (window) => Vulkan::create_surface(window, instance);
+    let gpu = Gpu::create_with_surface(options, make_surface)?;
+    let size = pixel_size(window);
+    let swapchain = match Swapchain::create(gpu, size[0], size[1], PresentMode::Fifo) {
+        Result::Ok(s) => s,
+        Result::Err(e) => {
+            gpu.destroy();
+            return Result::Err(e);
+        },
+    };
+    return Result::Ok(new Context(gpu, swapchain, window));
+}
+
+/// The window's size in pixels, `[0, 0]` while it is minimized.
+fn pixel_size(int window) -> Vec<int> {
+    if SDL_GetWindowFlags(window) & WINDOW_MINIMIZED != 0 {
+        return [0, 0];
+    }
+    let w = zeros(4);
+    let h = zeros(4);
+    let _ = SDL_GetWindowSizeInPixels(window, w, h);
+    return [i32_at(w, 0), i32_at(h, 0)];
+}
+
+impl Context {
+    fn live() -> Result<(), VkError> {
+        if self.window == 0 {
+            return Result::Err(new VkError(-7, "vk::present: the context was destroyed"));
+        }
+        let size = pixel_size(self.window);
+        self.swapchain.set_window_size(size[0], size[1]);
+        return Result::Ok(());
+    }
+
+    /// The swapchain's width in pixels (0 while minimized).
+    pub fn width() -> Result<int, VkError> {
+        self.live()?;
+        return Result::Ok(self.swapchain.width);
+    }
+
+    /// The swapchain's height in pixels (0 while minimized).
+    pub fn height() -> Result<int, VkError> {
+        self.live()?;
+        return Result::Ok(self.swapchain.height);
+    }
+
+    /// Clears the window to a color (channels 0 to 255) and presents it.
+    pub fn clear_present(int r, int g, int b, int a) -> Result<(), VkError> {
+        self.live()?;
+        return self.swapchain.clear(r, g, b, a);
+    }
+
+    /// Shows `w` x `h` RGBA8 `pixels` (rows top first) scaled to the window.
+    pub fn present_rgba(Vec<byte> pixels, int w, int h) -> Result<(), VkError> {
+        self.live()?;
+        return self.swapchain.blit_rgba(pixels, w, h);
+    }
+
+    /// Draws an RGB triangle on black (a pipeline smoke test).
+    pub fn draw_triangle() -> Result<(), VkError> {
+        self.live()?;
+        return self.swapchain.draw_triangle();
+    }
+
+    /// Fills the window with a color through a full-screen draw.
+    pub fn draw_quad(int r, int g, int b, int a) -> Result<(), VkError> {
+        self.live()?;
+        return self.swapchain.draw_quad(r, g, b, a);
+    }
+
+    /// The present mode in use.
+    pub fn present_mode() -> Result<PresentMode, VkError> {
+        self.live()?;
+        return Result::Ok(self.swapchain.present_mode());
+    }
+
+    /// Uses `mode` from the next frame on (`Fifo` when the surface does not
+    /// offer it).
+    pub fn set_present_mode(PresentMode mode) -> Result<(), VkError> {
+        self.live()?;
+        self.swapchain.set_present_mode(mode);
+        return Result::Ok(());
+    }
+
+    /// Vsync on: `Fifo`. Off: `Mailbox`, else `Immediate`, when offered.
+    pub fn set_vsync(bool on) -> Result<(), VkError> {
+        self.live()?;
+        if on {
+            self.swapchain.set_present_mode(PresentMode::Fifo);
+            return Result::Ok(());
+        }
+        self.swapchain.set_present_mode(PresentMode::Mailbox);
+        self.swapchain.recreate()?;
+        if self.swapchain.mode == VK_PRESENT_MODE_FIFO_KHR {
+            self.swapchain.set_present_mode(PresentMode::Immediate);
+        }
+        return Result::Ok(());
+    }
+
+    /// Frees the swapchain, the device, the surface and the instance (not
+    /// the window). Safe to call twice; dropping the Context does it too.
+    pub fn destroy() {
+        if self.window != 0 {
+            self.swapchain.destroy();
+            self.gpu.destroy();
+            self.window = 0;
+        }
+    }
+
+    fn drop() {
+        self.destroy();
+    }
+}

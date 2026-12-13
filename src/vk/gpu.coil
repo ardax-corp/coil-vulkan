@@ -1,0 +1,465 @@
+// vk::gpu — instance, physical device and device set up for a Vulkan 1.3
+// renderer, in one call: what every program writes first, on the direct
+// binding (vk::sys).
+//
+// `Gpu::create(options)` makes an instance (with the validation layer and a
+// debug messenger when asked and installed), picks the first physical device
+// with Vulkan 1.3 and a graphics + compute queue family (one that can also
+// present to `options.surface_for` when the caller makes the surface first,
+// see `Gpu::create_with_surface`), and makes a device with dynamic rendering
+// and synchronization2 on, plus timeline semaphores, buffer device address
+// and descriptor indexing where the device has them.
+
+use io::sync::eprintln;
+use string::format;
+use vk::mem::Arena;
+use vk::mem::read_c_string;
+use vk::mem::read_u64s;
+use vk::mem::write_u64s;
+use vk::mem::calloc;
+use vk::util::VkError;
+use vk::util::check;
+use vk::util::physical_devices;
+use vk::util::find_queue_family;
+use vk::util::device_properties;
+use vk::util::c_chars;
+use vk::util::instance_layers;
+use vk::util::instance_extensions;
+use vk::util::device_extensions;
+use vk::util::has_name;
+use vk::util::can_present;
+use vk::util::debug_callback_address;
+use vk::util::api_version;
+use vk::sys::VkPhysicalDeviceVulkan12Features;
+use vk::sys::VkPhysicalDeviceVulkan13Features;
+use vk::sys::new_VkApplicationInfo;
+use vk::sys::new_VkInstanceCreateInfo;
+use vk::sys::new_VkDeviceCreateInfo;
+use vk::sys::new_VkDeviceQueueCreateInfo;
+use vk::sys::new_VkPhysicalDeviceFeatures2;
+use vk::sys::new_VkPhysicalDeviceVulkan12Features;
+use vk::sys::new_VkPhysicalDeviceVulkan13Features;
+use vk::sys::new_VkDebugUtilsMessengerCreateInfoEXT;
+use vk::sys::new_VkDebugUtilsObjectNameInfoEXT;
+use vk::sys::new_VkDebugUtilsLabelEXT;
+use vk::sys::put_VkPhysicalDeviceVulkan12Features;
+use vk::sys::put_VkPhysicalDeviceVulkan13Features;
+use vk::sys::read_VkPhysicalDeviceVulkan12Features;
+use vk::sys::read_VkPhysicalDeviceVulkan13Features;
+use vk::sys::put_VkPhysicalDeviceFeatures2;
+use vk::sys::VkDebugUtilsMessengerCreateInfoEXT;
+use vk::sys::put_VkDebugUtilsMessengerCreateInfoEXT;
+use vk::sys::read_VkDebugUtilsMessengerCallbackDataEXT;
+use vk::sys::vkCreateInstance;
+use vk::sys::vkDestroyInstance;
+use vk::sys::vkCreateDevice;
+use vk::sys::vkDestroyDevice;
+use vk::sys::vkGetDeviceQueue;
+use vk::sys::vkGetPhysicalDeviceFeatures2;
+use vk::sys::vkDeviceWaitIdle;
+use vk::sys::vkDestroySurfaceKHR;
+use vk::sys::DebugUtilsEXT;
+use vk::sys::VK_API_VERSION_1_3;
+use vk::sys::VK_QUEUE_GRAPHICS_BIT;
+use vk::sys::VK_QUEUE_COMPUTE_BIT;
+use vk::sys::VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+use vk::sys::VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+use vk::sys::VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+use vk::sys::VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME;
+use vk::sys::VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+use vk::sys::VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+use vk::sys::VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+use vk::sys::VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
+use vk::sys::VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+use vk::sys::VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+
+const VALIDATION_LAYER: string = "VK_LAYER_KHRONOS_validation";
+
+/// The debug messenger's callback: prints warnings and errors to stderr
+/// and counts them in the two `uint64`s at `user` (errors, warnings).
+/// The counts live in C memory, not in Coil statics, because a driver may
+/// call it on a thread of its own.
+fn on_debug_message(int severity, int types, int data, int user) -> int {
+    let d = read_VkDebugUtilsMessengerCallbackDataEXT(data);
+    let counts = read_u64s(user, 2);
+    let what = "warning";
+    if severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT {
+        counts[0] = counts[0] + 1;
+        what = "error";
+    } else {
+        counts[1] = counts[1] + 1;
+    }
+    write_u64s(user, counts);
+    let _ = eprintln(format("vulkan %s: %s", what, read_c_string(d.pMessage)));
+    return 0;
+}
+
+// Two `uint64`s in C memory the debug messenger counts in: errors, then
+// warnings. Made on first use, kept for the program's life.
+static let counts_block: int = 0;
+
+fn counts() -> int {
+    if counts_block == 0 {
+        counts_block = calloc(2, 8);
+    }
+    return counts_block;
+}
+
+/// Validation errors the debug messenger reported since the program
+/// started, over every Gpu.
+fn validation_errors() -> int {
+    return read_u64s(counts(), 2)[0];
+}
+
+/// Validation warnings the debug messenger reported since the program
+/// started, over every Gpu.
+fn validation_warnings() -> int {
+    return read_u64s(counts(), 2)[1];
+}
+
+/// What `Gpu::create` sets up.
+class GpuOptions {
+    pub app_name: string,
+    /// Instance extensions besides debug utils (a window system's, from
+    /// `sdl3::vulkan::Vulkan::instance_extensions`, say).
+    pub instance_extensions: Vec<string>,
+    /// Device extensions besides the swapchain.
+    pub device_extensions: Vec<string>,
+    /// Turn on `VK_LAYER_KHRONOS_validation` and a debug messenger, when
+    /// the layer is installed (`Gpu.validation` says whether it was).
+    pub validation: bool,
+    /// Enable `VK_KHR_swapchain` (needs a surface's instance extensions).
+    pub present: bool,
+    /// The address of a chain of extension feature structs to enable as
+    /// well (`VkPhysicalDeviceMeshShaderFeaturesEXT`, say, put in C memory
+    /// with `put_*`), or 0. `Gpu::create` links it after the 1.2 and 1.3
+    /// features, so the chain must end with `pNext` 0.
+    pub feature_chain: int,
+}
+
+impl GpuOptions {
+    /// Headless: no window system, no swapchain, validation on.
+    pub static fn headless(string app_name) -> GpuOptions {
+        return new GpuOptions(app_name, [], [], true, false, 0);
+    }
+}
+
+/// An instance and a device ready for Vulkan 1.3 work.
+class Gpu {
+    pub instance: int,
+    pub physical_device: int,
+    pub device: int,
+    /// The graphics + compute queue, from family `queue_family`.
+    pub queue: int,
+    pub queue_family: int,
+    /// `VkPhysicalDeviceProperties.apiVersion` and `deviceName`.
+    pub api_version: int,
+    pub device_name: string,
+    pub validation: bool,
+    pub messenger: int,
+    pub debug_utils: DebugUtilsEXT,
+    /// Optional features the device turned on.
+    pub timeline_semaphores: bool,
+    pub buffer_device_address: bool,
+    pub descriptor_indexing: bool,
+    /// The surface this Gpu destroys with its instance (0: none).
+    pub surface: int,
+}
+
+impl Gpu {
+    /// A Gpu for `options`, with no surface.
+    pub static fn create(GpuOptions options) -> Result<Gpu, VkError> {
+        let instance = Gpu::create_instance(options)?;
+        return Gpu::create_device(options, instance, 0);
+    }
+
+    /// Makes the instance, then the surface with `make_surface(instance)`,
+    /// then a device whose queue can present to it.
+    pub static fn create_with_surface(
+        GpuOptions options,
+        fn(int instance) -> Result<int, string> make_surface,
+    ) -> Result<Gpu, VkError> {
+        let instance = Gpu::create_instance(options)?;
+        let surface = match make_surface(instance) {
+            Result::Ok(s) => s,
+            Result::Err(e) => {
+                let _ = eprintln(format("vk::gpu: %s", e));
+                vkDestroyInstance(instance, 0);
+                return Result::Err(new VkError(-3, "create surface"));
+            },
+        };
+        return Gpu::create_device(options, instance, surface);
+    }
+
+    static fn create_instance(GpuOptions options) -> Result<int, VkError> {
+        let arena = Arena::new();
+        let layers: Vec<string> = [];
+        let exts: Vec<string> = [];
+        for e in options.instance_extensions {
+            exts.push(e);
+        }
+        let available = instance_extensions()?;
+        let validation = options.validation &&
+                         has_name(instance_layers()?, VALIDATION_LAYER) &&
+                         has_name(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        let flags = 0;
+        // MoltenVK is a portability driver: the loader lists it only when asked.
+        if has_name(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) {
+            exts.push(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+            flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        }
+        let next = 0;
+        if validation {
+            layers.push(VALIDATION_LAYER);
+            exts.push(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            // Also reports instance creation and destruction.
+            next = put_VkDebugUtilsMessengerCreateInfoEXT(arena, messenger_info());
+        }
+        let app = new_VkApplicationInfo();
+        app.pApplicationName = options.app_name;
+        app.pEngineName = "coil-vulkan";
+        app.apiVersion = VK_API_VERSION_1_3;
+        let info = new_VkInstanceCreateInfo();
+        info.pNext = next;
+        info.flags = flags;
+        info.pApplicationInfo = [app];
+        info.enabledLayerCount = layers.len();
+        info.ppEnabledLayerNames = layers;
+        info.enabledExtensionCount = exts.len();
+        info.ppEnabledExtensionNames = exts;
+        let out: Vec<int> = [0];
+        check(vkCreateInstance(info, 0, out), "vkCreateInstance")?;
+        return Result::Ok(out[0]);
+    }
+
+    static fn create_device(GpuOptions options, int instance, int surface) -> Result<Gpu, VkError> {
+        let devices = or_release(physical_devices(instance), instance, surface)?;
+        let want = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        let pd = 0;
+        let family = -1;
+        for d in devices {
+            if pd != 0 {
+                break;
+            }
+            if device_properties(d).apiVersion < VK_API_VERSION_1_3 {
+                continue;
+            }
+            let f = find_queue_family(d, want);
+            if f >= 0 && (surface == 0 || can_present(d, f, surface)) {
+                pd = d;
+                family = f;
+            }
+        }
+        if pd == 0 {
+            return or_release(
+                Result::Err(new VkError(-9, "no Vulkan 1.3 device with a graphics queue")),
+                instance,
+                surface,
+            );
+        }
+        let arena = Arena::new();
+        // What the device has.
+        let has13 = new_VkPhysicalDeviceVulkan13Features();
+        let has12 = new_VkPhysicalDeviceVulkan12Features();
+        let p13 = put_VkPhysicalDeviceVulkan13Features(arena, has13);
+        has12.pNext = p13;
+        let p12 = put_VkPhysicalDeviceVulkan12Features(arena, has12);
+        let query = new_VkPhysicalDeviceFeatures2();
+        query.pNext = p12;
+        vkGetPhysicalDeviceFeatures2(pd, mut query);
+        has13 = read_VkPhysicalDeviceVulkan13Features(p13);
+        has12 = read_VkPhysicalDeviceVulkan12Features(p12);
+        if has13.dynamicRendering == 0 || has13.synchronization2 == 0 {
+            return or_release(
+                Result::Err(new VkError(-8, "dynamicRendering / synchronization2")),
+                instance,
+                surface,
+            );
+        }
+        // What it turns on.
+        let on13 = new_VkPhysicalDeviceVulkan13Features();
+        on13.pNext = options.feature_chain;
+        on13.dynamicRendering = 1;
+        on13.synchronization2 = 1;
+        on13.maintenance4 = has13.maintenance4;
+        let on12 = new_VkPhysicalDeviceVulkan12Features();
+        on12.pNext = put_VkPhysicalDeviceVulkan13Features(arena, on13);
+        on12.timelineSemaphore = has12.timelineSemaphore;
+        on12.bufferDeviceAddress = has12.bufferDeviceAddress;
+        on12.descriptorIndexing = has12.descriptorIndexing;
+        on12.runtimeDescriptorArray = has12.runtimeDescriptorArray;
+        on12.descriptorBindingPartiallyBound = has12.descriptorBindingPartiallyBound;
+        on12.descriptorBindingVariableDescriptorCount = has12
+            .descriptorBindingVariableDescriptorCount;
+        on12.shaderSampledImageArrayNonUniformIndexing = has12
+            .shaderSampledImageArrayNonUniformIndexing;
+        on12.descriptorBindingSampledImageUpdateAfterBind = has12
+            .descriptorBindingSampledImageUpdateAfterBind;
+        on12.descriptorBindingStorageBufferUpdateAfterBind = has12
+            .descriptorBindingStorageBufferUpdateAfterBind;
+        on12.drawIndirectCount = has12.drawIndirectCount;
+        on12.hostQueryReset = has12.hostQueryReset;
+        on12.scalarBlockLayout = has12.scalarBlockLayout;
+        let features = new_VkPhysicalDeviceFeatures2();
+        // The 1.0 features a 1.3 program commonly wants, when there.
+        let has10 = query.features;
+        let on10 = features.features;
+        on10.shaderInt64 = has10.shaderInt64;
+        on10.multiDrawIndirect = has10.multiDrawIndirect;
+        on10.drawIndirectFirstInstance = has10.drawIndirectFirstInstance;
+        on10.fillModeNonSolid = has10.fillModeNonSolid;
+        on10.samplerAnisotropy = has10.samplerAnisotropy;
+        on10.pipelineStatisticsQuery = has10.pipelineStatisticsQuery;
+        features.features = on10;
+        features.pNext = put_VkPhysicalDeviceVulkan12Features(arena, on12);
+        // vkCreateDevice reads VkPhysicalDeviceFeatures2 from pNext.
+        let pfeatures = put_VkPhysicalDeviceFeatures2(arena, features);
+        let exts: Vec<string> = [];
+        let available = or_release(device_extensions(pd), instance, surface)?;
+        if options.present {
+            exts.push(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        }
+        if has_name(available, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME) {
+            exts.push(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+        }
+        for e in options.device_extensions {
+            exts.push(e);
+        }
+        let queue = new_VkDeviceQueueCreateInfo();
+        queue.queueFamilyIndex = family;
+        queue.queueCount = 1;
+        queue.pQueuePriorities = [1.0];
+        let info = new_VkDeviceCreateInfo();
+        info.pNext = pfeatures;
+        info.queueCreateInfoCount = 1;
+        info.pQueueCreateInfos = [queue];
+        info.enabledExtensionCount = exts.len();
+        info.ppEnabledExtensionNames = exts;
+        let out: Vec<int> = [0];
+        or_release(check(vkCreateDevice(pd, info, 0, out), "vkCreateDevice"), instance, surface)?;
+        let device = out[0];
+        let q: Vec<int> = [0];
+        vkGetDeviceQueue(device, family, 0, q);
+        let props = device_properties(pd);
+        let validation = options.validation &&
+                         has_name(
+            or_release(instance_layers(), instance, surface)?,
+            VALIDATION_LAYER,
+        );
+        let debug_utils = DebugUtilsEXT::load(instance);
+        let messenger = 0;
+        if validation && debug_utils.loaded {
+            let create = debug_utils.vkCreateDebugUtilsMessengerEXT;
+            let m: Vec<int> = [0];
+            or_release(
+                check(create(instance, messenger_info(), 0, m), "vkCreateDebugUtilsMessengerEXT"),
+                instance,
+                surface,
+            )?;
+            messenger = m[0];
+        }
+        return Result::Ok(
+            new Gpu(
+                instance,
+                pd,
+                device,
+                q[0],
+                family,
+                props.apiVersion,
+                c_chars(props.deviceName),
+                validation,
+                messenger,
+                debug_utils,
+                has12.timelineSemaphore != 0,
+                has12.bufferDeviceAddress != 0,
+                has12.descriptorIndexing != 0,
+                surface,
+            ),
+        );
+    }
+
+    /// Names `handle` (a `VkObjectType` `kind`) for validation messages and
+    /// debuggers, when debug utils is loaded.
+    pub fn set_name(int kind, int handle, string name) {
+        if !self.debug_utils.loaded {
+            return;
+        }
+        let arena = Arena::new();
+        let info = new_VkDebugUtilsObjectNameInfoEXT();
+        info.objectType = kind;
+        info.objectHandle = handle;
+        info.pObjectName = arena.c_string(name);
+        let f = self.debug_utils.vkSetDebugUtilsObjectNameEXT;
+        f(self.device, info);
+    }
+
+    /// Opens a debug label region named `name` in command buffer `cb`.
+    pub fn begin_label(int cb, string name) {
+        if !self.debug_utils.loaded {
+            return;
+        }
+        let arena = Arena::new();
+        let label = new_VkDebugUtilsLabelEXT();
+        label.pLabelName = arena.c_string(name);
+        let f = self.debug_utils.vkCmdBeginDebugUtilsLabelEXT;
+        f(cb, label);
+    }
+
+    /// Closes the innermost label region of `cb`.
+    pub fn end_label(int cb) {
+        if !self.debug_utils.loaded {
+            return;
+        }
+        let f = self.debug_utils.vkCmdEndDebugUtilsLabelEXT;
+        f(cb);
+    }
+
+    /// Waits for the device, then destroys it, the messenger, the surface
+    /// and the instance. Safe to call twice.
+    pub fn destroy() {
+        if self.device != 0 {
+            vkDeviceWaitIdle(self.device);
+            vkDestroyDevice(self.device, 0);
+            self.device = 0;
+        }
+        if self.instance != 0 {
+            if self.messenger != 0 {
+                let destroy = self.debug_utils.vkDestroyDebugUtilsMessengerEXT;
+                destroy(self.instance, self.messenger, 0);
+                self.messenger = 0;
+            }
+            if self.surface != 0 {
+                vkDestroySurfaceKHR(self.instance, self.surface, 0);
+                self.surface = 0;
+            }
+            vkDestroyInstance(self.instance, 0);
+            self.instance = 0;
+        }
+    }
+}
+
+/// `r`, destroying `surface` and `instance` first when it is an error.
+fn or_release<T>(Result<T, VkError> r, int instance, int surface) -> Result<T, VkError> {
+    return match r {
+        Result::Ok(v) => Result::Ok(v),
+        Result::Err(e) => {
+            if surface != 0 {
+                vkDestroySurfaceKHR(instance, surface, 0);
+            }
+            vkDestroyInstance(instance, 0);
+            Result::Err(e)
+        },
+    };
+}
+
+fn messenger_info() -> VkDebugUtilsMessengerCreateInfoEXT {
+    let info = new_VkDebugUtilsMessengerCreateInfoEXT();
+    info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                       VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    info.pfnUserCallback = debug_callback_address(on_debug_message, 0, 0);
+    info.pUserData = counts();
+    return info;
+}

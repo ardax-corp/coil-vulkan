@@ -1,0 +1,730 @@
+// A swapchain on a surface and the frame loop over it: acquire, record,
+// submit, present, with two frames in flight and recreation when the
+// surface changes size. It does not know the window system: the surface
+// comes from `Gpu.surface` and the window's size in pixels from
+// `set_window_size` (used when the surface leaves the size to the
+// swapchain, as Wayland and headless surfaces do).
+//
+// The drawing calls (`clear`, `draw_triangle`, `draw_quad`, `blit_rgba`)
+// are what vk::present offers; `frame` takes a recorder for anything else.
+
+use prelude::ffi::f32_bits;
+use vk::gpu::Gpu;
+use vk::util::VkError;
+use vk::util::check;
+use vk::util::swapchain_images;
+use vk::util::surface_formats;
+use vk::util::present_modes;
+use vk::util::surface_capabilities;
+use vk::util::clear_value_color;
+use vk::resources::Buffer;
+use vk::resources::Image;
+use vk::resources::Commands;
+use vk::resources::image_barrier;
+use vk::resources::barriers;
+use vk::resources::binary_semaphore;
+use vk::resources::destroy_semaphore;
+use vk::resources::semaphore_info;
+use vk::resources::shader_module;
+use vk::resources::copy_buffer_to_image;
+use vk::pipeline::pipeline_layout;
+use vk::pipeline::graphics_pipeline;
+use vk::pipeline::destroy_pipeline;
+use vk::pipeline::destroy_pipeline_layout;
+use vk::pipeline::set_viewport;
+use vk::pipeline::push_range;
+use vk::pipeline::push_bytes;
+use vk::shaders::triangle_vert;
+use vk::shaders::fullscreen_vert;
+use vk::shaders::color_frag;
+use vk::sys::VkClearValue;
+use vk::sys::VkImageMemoryBarrier2;
+use vk::sys::VkBufferMemoryBarrier2;
+use vk::sys::VkPushConstantRange;
+use vk::sys::VkSurfaceFormatKHR;
+use vk::sys::VkImageBlit;
+use vk::sys::new_VkSwapchainCreateInfoKHR;
+use vk::sys::new_VkPresentInfoKHR;
+use vk::sys::new_VkImageViewCreateInfo;
+use vk::sys::new_VkRenderingInfo;
+use vk::sys::new_VkRenderingAttachmentInfo;
+use vk::sys::vkCreateSwapchainKHR;
+use vk::sys::vkDestroySwapchainKHR;
+use vk::sys::vkAcquireNextImageKHR;
+use vk::sys::vkQueuePresentKHR;
+use vk::sys::vkDeviceWaitIdle;
+use vk::sys::vkCreateImageView;
+use vk::sys::vkDestroyImageView;
+use vk::sys::vkCmdBeginRendering;
+use vk::sys::vkCmdEndRendering;
+use vk::sys::vkCmdBindPipeline;
+use vk::sys::vkCmdDraw;
+use vk::sys::vkCmdBlitImage;
+use vk::sys::vkDestroyShaderModule;
+use vk::sys::VK_SUCCESS;
+use vk::sys::VK_SUBOPTIMAL_KHR;
+use vk::sys::VK_ERROR_OUT_OF_DATE_KHR;
+use vk::sys::VK_FORMAT_B8G8R8A8_UNORM;
+use vk::sys::VK_FORMAT_R8G8B8A8_UNORM;
+use vk::sys::VK_FORMAT_UNDEFINED;
+use vk::sys::VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+use vk::sys::VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+use vk::sys::VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+use vk::sys::VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+use vk::sys::VK_SHARING_MODE_EXCLUSIVE;
+use vk::sys::VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+use vk::sys::VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+use vk::sys::VK_PRESENT_MODE_IMMEDIATE_KHR;
+use vk::sys::VK_PRESENT_MODE_MAILBOX_KHR;
+use vk::sys::VK_PRESENT_MODE_FIFO_KHR;
+use vk::sys::VK_IMAGE_VIEW_TYPE_2D;
+use vk::sys::VK_IMAGE_ASPECT_COLOR_BIT;
+use vk::sys::VK_FILTER_LINEAR;
+use vk::sys::VK_PIPELINE_BIND_POINT_GRAPHICS;
+use vk::sys::VK_SHADER_STAGE_VERTEX_BIT;
+use vk::sys::VK_IMAGE_LAYOUT_UNDEFINED;
+use vk::sys::VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+use vk::sys::VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+use vk::sys::VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+use vk::sys::VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+use vk::sys::VK_ATTACHMENT_LOAD_OP_CLEAR;
+use vk::sys::VK_ATTACHMENT_STORE_OP_STORE;
+use vk::sys::VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+use vk::sys::VK_PIPELINE_STAGE_2_NONE;
+use vk::sys::VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+use vk::sys::VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+use vk::sys::VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+use vk::sys::VK_ACCESS_2_NONE;
+use vk::sys::VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+use vk::sys::VK_ACCESS_2_TRANSFER_WRITE_BIT;
+use vk::sys::VK_ACCESS_2_TRANSFER_READ_BIT;
+
+/// Frames recorded ahead of the GPU.
+const FRAMES_IN_FLIGHT: int = 2;
+
+/// Nanoseconds `vkAcquireNextImageKHR` waits (10 s).
+const ACQUIRE_TIMEOUT: int = 10000000000;
+
+/// How a swapchain shows frames, as `VK_PRESENT_MODE_*`.
+enum PresentMode {
+    /// Shows each frame at once: may tear.
+    Immediate,
+    /// Shows the newest frame at the next refresh; no tearing, no waiting.
+    Mailbox,
+    /// Shows frames in order at each refresh (vsync); always supported.
+    Fifo,
+}
+
+fn mode_value(PresentMode mode) -> int {
+    return match mode {
+        PresentMode::Immediate => VK_PRESENT_MODE_IMMEDIATE_KHR,
+        PresentMode::Mailbox => VK_PRESENT_MODE_MAILBOX_KHR,
+        PresentMode::Fifo => VK_PRESENT_MODE_FIFO_KHR,
+    };
+}
+
+fn mode_of(int value) -> PresentMode {
+    if value == VK_PRESENT_MODE_IMMEDIATE_KHR {
+        return PresentMode::Immediate;
+    }
+    if value == VK_PRESENT_MODE_MAILBOX_KHR {
+        return PresentMode::Mailbox;
+    }
+    return PresentMode::Fifo;
+}
+
+/// A swapchain on `gpu.surface`, its images, and per-frame command buffers
+/// and semaphores.
+class Swapchain {
+    pub gpu: Gpu,
+    pub handle: int,
+    /// `VK_FORMAT_*` of the images (BGRA8 or RGBA8 when the surface has it).
+    pub format: int,
+    pub width: int,
+    pub height: int,
+    /// The present mode in use, and the one asked for.
+    pub mode: int,
+    pub wanted_mode: int,
+    images: Vec<int>,
+    views: Vec<int>,
+    /// Signalled when each image's rendering is done; presentation waits.
+    rendered: Vec<int>,
+    /// Signalled when the frame's image is acquired; rendering waits.
+    acquired: Vec<int>,
+    commands: Vec<Commands>,
+    submitted: Vec<bool>,
+    frame: int,
+    /// The surface changed: recreate before the next frame.
+    stale: bool,
+    window_width: int,
+    window_height: int,
+    // Pipelines for the built-in drawing calls.
+    layout: int,
+    triangle: int,
+    quad: int,
+    // `blit_rgba`'s staging buffer and image.
+    staging: Buffer,
+    pixels: Image,
+}
+
+impl Swapchain {
+    /// A swapchain on `gpu.surface` (made with `GpuOptions.present`), the
+    /// window `width` x `height` pixels, in `mode` when the surface offers it.
+    pub static fn create(
+        Gpu gpu,
+        int width,
+        int height,
+        PresentMode mode,
+    ) -> Result<Swapchain, VkError> {
+        if gpu.surface == 0 {
+            return Result::Err(new VkError(-4, "Swapchain::create: the Gpu has no surface"));
+        }
+        let format = choose_format(surface_formats(gpu.physical_device, gpu.surface)?);
+        let device = gpu.device;
+        let acquired: Vec<int> = [];
+        let commands: Vec<Commands> = [];
+        let submitted: Vec<bool> = [];
+        for i in 0..FRAMES_IN_FLIGHT {
+            acquired.push(binary_semaphore(device)?);
+            commands.push(Commands::create(gpu)?);
+            submitted.push(false);
+        }
+        let ranges: Vec<VkPushConstantRange> = [push_range(VK_SHADER_STAGE_VERTEX_BIT, 16)];
+        let no_sets: Vec<int> = [];
+        let layout = pipeline_layout(device, no_sets, ranges)?;
+        let tv = shader_module(device, triangle_vert())?;
+        let qv = shader_module(device, fullscreen_vert())?;
+        let fs = shader_module(device, color_frag())?;
+        let triangle = graphics_pipeline(device, layout, tv, fs, [format]);
+        let quad = graphics_pipeline(device, layout, qv, fs, [format]);
+        vkDestroyShaderModule(device, tv, 0);
+        vkDestroyShaderModule(device, qv, 0);
+        vkDestroyShaderModule(device, fs, 0);
+        let no_ints: Vec<int> = [];
+        let s = new Swapchain(
+            gpu,
+            0,
+            format,
+            0,
+            0,
+            VK_PRESENT_MODE_FIFO_KHR,
+            mode_value(mode),
+            no_ints,
+            no_ints,
+            no_ints,
+            acquired,
+            commands,
+            submitted,
+            0,
+            true,
+            width,
+            height,
+            layout,
+            triangle?,
+            quad?,
+            new Buffer(device, 0, 0, 0, 0, 0),
+            new Image(device, 0, 0, 0, 0, 0, 0, 0),
+        );
+        s.recreate()?;
+        return Result::Ok(s);
+    }
+
+    /// The window's size in pixels changed (or was first known).
+    pub fn set_window_size(int width, int height) {
+        if width != self.window_width || height != self.window_height {
+            self.window_width = width;
+            self.window_height = height;
+            self.stale = true;
+        }
+    }
+
+    /// Asks for `mode` from the next frame on; `Fifo` when the surface does
+    /// not offer it.
+    pub fn set_present_mode(PresentMode mode) {
+        self.wanted_mode = mode_value(mode);
+        self.stale = true;
+    }
+
+    /// The present mode in use.
+    pub fn present_mode() -> PresentMode {
+        return mode_of(self.mode);
+    }
+
+    /// Whether the window has no area to draw in (minimized): frames are
+    /// skipped until it has.
+    pub fn minimized() -> bool {
+        return self.width == 0 || self.height == 0;
+    }
+
+    /// Rebuilds the swapchain for the surface's current size and the
+    /// wanted present mode.
+    pub fn recreate() -> Result<(), VkError> {
+        let gpu = self.gpu;
+        let device = gpu.device;
+        vkDeviceWaitIdle(device);
+        let caps = surface_capabilities(gpu.physical_device, gpu.surface)?;
+        let w = caps.currentExtent.width;
+        let h = caps.currentExtent.height;
+        if w == 4294967295 {
+            // The surface leaves the size to the swapchain: the window's.
+            w = clamp(self.window_width, caps.minImageExtent.width, caps.maxImageExtent.width);
+            h = clamp(self.window_height, caps.minImageExtent.height, caps.maxImageExtent.height);
+        }
+        self.stale = false;
+        // A minimized window has no pixels, whatever the surface says.
+        if w == 0 || h == 0 || self.window_width == 0 || self.window_height == 0 {
+            self.width = 0;
+            self.height = 0;
+            return Result::Ok(());
+        }
+        let modes = present_modes(gpu.physical_device, gpu.surface)?;
+        let mode = VK_PRESENT_MODE_FIFO_KHR;
+        for m in modes {
+            if m == self.wanted_mode {
+                mode = m;
+            }
+        }
+        let count = caps.minImageCount + 1;
+        if caps.maxImageCount > 0 && count > caps.maxImageCount {
+            count = caps.maxImageCount;
+        }
+        let info = new_VkSwapchainCreateInfoKHR();
+        info.surface = gpu.surface;
+        info.minImageCount = count;
+        info.imageFormat = self.format;
+        info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        info.imageExtent = { width: w, height: h };
+        info.imageArrayLayers = 1;
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        if caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR == 0 {
+            info.preTransform = caps.currentTransform;
+        }
+        info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        if caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR == 0 {
+            info.compositeAlpha = lowest_bit(caps.supportedCompositeAlpha);
+        }
+        info.presentMode = mode;
+        info.clipped = 1;
+        info.oldSwapchain = self.handle;
+        let out: Vec<int> = [0];
+        check(vkCreateSwapchainKHR(device, info, 0, out), "vkCreateSwapchainKHR")?;
+        self.release_images();
+        if self.handle != 0 {
+            vkDestroySwapchainKHR(device, self.handle, 0);
+        }
+        self.handle = out[0];
+        self.width = w;
+        self.height = h;
+        self.mode = mode;
+        self.images = swapchain_images(device, self.handle)?;
+        let views: Vec<int> = [];
+        let rendered: Vec<int> = [];
+        for image in self.images {
+            views.push(image_view(device, image, self.format)?);
+            rendered.push(binary_semaphore(device)?);
+        }
+        self.views = views;
+        self.rendered = rendered;
+        return Result::Ok(());
+    }
+
+    fn release_images() {
+        let device = self.gpu.device;
+        for v in self.views {
+            vkDestroyImageView(device, v, 0);
+        }
+        for s in self.rendered {
+            destroy_semaphore(device, s);
+        }
+        let none: Vec<int> = [];
+        self.views = none;
+        self.rendered = none;
+    }
+
+    /// Records one frame with `record(cb, image, view, width, height)` (the image in
+    /// `VK_IMAGE_LAYOUT_UNDEFINED`; `record` leaves it in
+    /// `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`) and presents it. Skips the frame
+    /// while the window is minimized.
+    pub fn frame(
+        fn(int cb, int image, int view, int width, int height) -> () record,
+    ) -> Result<(), VkError> {
+        if self.stale {
+            self.recreate()?;
+        }
+        if self.minimized() {
+            return Result::Ok(());
+        }
+        let device = self.gpu.device;
+        let f = self.frame;
+        let cmds = self.commands[f];
+        if self.submitted[f] {
+            cmds.wait()?;
+            self.submitted[f] = false;
+        }
+        let index: Vec<int> = [0];
+        let r = vkAcquireNextImageKHR(
+            device,
+            self.handle,
+            ACQUIRE_TIMEOUT,
+            self.acquired[f],
+            0,
+            index,
+        );
+        if r == VK_ERROR_OUT_OF_DATE_KHR {
+            self.stale = true;
+            return Result::Ok(());
+        }
+        if r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR {
+            check(r, "vkAcquireNextImageKHR")?;
+        }
+        let i = index[0];
+        let cb = cmds.begin()?;
+        record(cb, self.images[i], self.views[i], self.width, self.height);
+        let stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        cmds.submit(
+            [semaphore_info(self.acquired[f], 0, stage)],
+            [semaphore_info(self.rendered[i], 0, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT)],
+        )?;
+        self.submitted[f] = true;
+        self.frame = (f + 1) % FRAMES_IN_FLIGHT;
+        let present = new_VkPresentInfoKHR();
+        present.waitSemaphoreCount = 1;
+        present.pWaitSemaphores = [self.rendered[i]];
+        present.swapchainCount = 1;
+        present.pSwapchains = [self.handle];
+        present.pImageIndices = [i];
+        let p = vkQueuePresentKHR(self.gpu.queue, present);
+        if p == VK_ERROR_OUT_OF_DATE_KHR || p == VK_SUBOPTIMAL_KHR || r == VK_SUBOPTIMAL_KHR {
+            self.stale = true;
+            return Result::Ok(());
+        }
+        return check(p, "vkQueuePresentKHR");
+    }
+
+    /// Clears the window to a color (channels 0 to 255) and presents it.
+    pub fn clear(int r, int g, int b, int a) -> Result<(), VkError> {
+        let none: Vec<byte> = [];
+        return self.draw(r, g, b, a, 0, none, false);
+    }
+
+    /// Draws the built-in RGB triangle on black and presents it.
+    pub fn draw_triangle() -> Result<(), VkError> {
+        let none: Vec<byte> = [];
+        return self.draw(0, 0, 0, 255, self.triangle, none, true);
+    }
+
+    /// Fills the window with a color through a full-screen draw (channels
+    /// 0 to 255) and presents it.
+    pub fn draw_quad(int r, int g, int b, int a) -> Result<(), VkError> {
+        return self.draw(0, 0, 0, 255, self.quad, color_bytes(r, g, b, a), true);
+    }
+
+    fn draw(
+        int r,
+        int g,
+        int b,
+        int a,
+        int pipeline,
+        Vec<byte> push,
+        bool draws,
+    ) -> Result<(), VkError> {
+        let layout = self.layout;
+        let color = clear_value_color(
+            r as float / 255.0,
+            g as float / 255.0,
+            b as float / 255.0,
+            a as float / 255.0,
+        );
+        let record = fn (int cb, int image, int view, int w, int h) use (
+            layout,
+            color,
+            pipeline,
+            push,
+            draws,
+        ) => record_draw(cb, image, view, w, h, color, layout, pipeline, push, draws);
+        return self.frame(record);
+    }
+
+    /// Shows `w` x `h` RGBA8 `pixels` (row by row, top first) scaled to the
+    /// window, and presents them.
+    pub fn blit_rgba(Vec<byte> pixels, int w, int h) -> Result<(), VkError> {
+        if w <= 0 || h <= 0 || pixels.len() != w * h * 4 {
+            return Result::Err(new VkError(-7, "blit_rgba: pixels must hold w * h * 4 bytes"));
+        }
+        if self.stale {
+            self.recreate()?;
+        }
+        if self.minimized() {
+            return Result::Ok(());
+        }
+        // The staging buffer and image are shared by the frames: wait for
+        // the GPU before writing them.
+        for f in 0..FRAMES_IN_FLIGHT {
+            if self.submitted[f] {
+                self.commands[f].wait()?;
+                self.submitted[f] = false;
+            }
+        }
+        if self.pixels.width != w || self.pixels.height != h {
+            self.staging.destroy();
+            self.pixels.destroy();
+            self.staging = Buffer::host(self.gpu, w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)?;
+            self.pixels = Image::create(
+                self.gpu,
+                w,
+                h,
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            )?;
+        }
+        self.staging.write_bytes(pixels);
+        let staging = self.staging;
+        let src = self.pixels;
+        let record = fn (int cb, int image, int view, int dw, int dh) use (staging, src) => record_blit(
+            cb,
+            staging,
+            src,
+            image,
+            dw,
+            dh,
+        );
+        return self.frame(record);
+    }
+
+    /// Waits for the GPU, then frees the swapchain and what it made. The
+    /// Gpu (and its surface) stays. Safe to call twice.
+    pub fn destroy() {
+        if self.handle == 0 && self.layout == 0 {
+            return;
+        }
+        let device = self.gpu.device;
+        vkDeviceWaitIdle(device);
+        self.release_images();
+        if self.handle != 0 {
+            vkDestroySwapchainKHR(device, self.handle, 0);
+            self.handle = 0;
+        }
+        for s in self.acquired {
+            destroy_semaphore(device, s);
+        }
+        for i in 0..self.commands.len() {
+            self.commands[i].destroy();
+        }
+        destroy_pipeline(device, self.triangle);
+        destroy_pipeline(device, self.quad);
+        destroy_pipeline_layout(device, self.layout);
+        self.layout = 0;
+        self.staging.destroy();
+        self.pixels.destroy();
+    }
+}
+
+fn record_draw(
+    int cb,
+    int image,
+    int view,
+    int w,
+    int h,
+    VkClearValue color,
+    int layout,
+    int pipeline,
+    Vec<byte> push,
+    bool draws,
+) {
+    let none: Vec<VkBufferMemoryBarrier2> = [];
+    barriers(
+        cb,
+        [
+            image_barrier(
+                image,
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            ),
+        ],
+        none,
+    );
+    let attachment = new_VkRenderingAttachmentInfo();
+    attachment.imageView = view;
+    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.clearValue = color;
+    let info = new_VkRenderingInfo();
+    info.renderArea = { offset: { x: 0, y: 0 }, extent: { width: w, height: h } };
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = [attachment];
+    vkCmdBeginRendering(cb, info);
+    if draws {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        set_viewport(cb, w, h);
+        if push.len() > 0 {
+            push_bytes(cb, layout, VK_SHADER_STAGE_VERTEX_BIT, push);
+        }
+        vkCmdDraw(cb, 3, 1, 0, 0);
+    }
+    vkCmdEndRendering(cb);
+    barriers(
+        cb,
+        [
+            image_barrier(
+                image,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+                VK_ACCESS_2_NONE,
+            ),
+        ],
+        none,
+    );
+}
+
+fn record_blit(int cb, Buffer staging, Image src, int image, int dw, int dh) {
+    let none: Vec<VkBufferMemoryBarrier2> = [];
+    barriers(
+        cb,
+        [
+            image_barrier(
+                src.image,
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_NONE,
+                VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            ),
+            image_barrier(
+                image,
+                VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            ),
+        ],
+        none,
+    );
+    copy_buffer_to_image(cb, staging, src, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    barriers(
+        cb,
+        [
+            image_barrier(
+                src.image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_READ_BIT,
+            ),
+        ],
+        none,
+    );
+    let layers = {
+        aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+        mipLevel: 0,
+        baseArrayLayer: 0,
+        layerCount: 1,
+    };
+    let region: VkImageBlit = {
+        srcSubresource: layers,
+        srcOffsets_0: { x: 0, y: 0, z: 0 },
+        srcOffsets_1: { x: src.width, y: src.height, z: 1 },
+        dstSubresource: layers,
+        dstOffsets_0: { x: 0, y: 0, z: 0 },
+        dstOffsets_1: { x: dw, y: dh, z: 1 },
+    };
+    vkCmdBlitImage(
+        cb,
+        src.image,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        1,
+        [region],
+        VK_FILTER_LINEAR,
+    );
+    barriers(
+        cb,
+        [
+            image_barrier(
+                image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+                VK_ACCESS_2_NONE,
+            ),
+        ],
+        none,
+    );
+}
+
+/// A color (channels 0 to 255) as the four `float`s of a push constant.
+fn color_bytes(int r, int g, int b, int a) -> Vec<byte> {
+    let out: Vec<byte> = [];
+    for c in [r, g, b, a] {
+        let bits = f32_bits(c as float / 255.0);
+        for k in 0..4 {
+            out.push(((bits >> (8 * k)) & 255) as byte);
+        }
+    }
+    return out;
+}
+
+/// BGRA8 or RGBA8 (UNORM, sRGB nonlinear) when the surface offers either,
+/// else its first format.
+fn choose_format(Vec<VkSurfaceFormatKHR> formats) -> int {
+    for f in formats {
+        if f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
+           (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) {
+            return f.format;
+        }
+    }
+    if formats.len() == 0 || formats[0].format == VK_FORMAT_UNDEFINED {
+        return VK_FORMAT_B8G8R8A8_UNORM;
+    }
+    return formats[0].format;
+}
+
+fn image_view(int device, int image, int format) -> Result<int, VkError> {
+    let info = new_VkImageViewCreateInfo();
+    info.image = image;
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = format;
+    info.subresourceRange = {
+        aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+        baseMipLevel: 0,
+        levelCount: 1,
+        baseArrayLayer: 0,
+        layerCount: 1,
+    };
+    let out: Vec<int> = [0];
+    check(vkCreateImageView(device, info, 0, out), "vkCreateImageView")?;
+    return Result::Ok(out[0]);
+}
+
+fn clamp(int v, int lo, int hi) -> int {
+    if v < lo {
+        return lo;
+    }
+    if v > hi {
+        return hi;
+    }
+    return v;
+}
+
+fn lowest_bit(int bits) -> int {
+    return bits & (0 - bits);
+}

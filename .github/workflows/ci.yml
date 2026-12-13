@@ -3,10 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
     branches: [main]
-  # Builds macOS and Windows on a branch too (the publish job stays push-only).
   workflow_dispatch:
 
 # A new push to a pull request cancels that PR's older runs. Runs on the
@@ -22,232 +20,70 @@ env:
   CI: "true"
 
 jobs:
-  native:
-    name: native (${{ matrix.id }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests build and test on Linux only; pushes to main and v*
-        # tags also build macOS (ARM64, and Intel as x86_64 under Rosetta 2 on
-        # the arm64 runner: the Intel runners queue for hours) and Windows for
-        # the edge / release assets.
-        include: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"id":"macos","triple":"aarch64-apple-darwin","os":"macos-latest"},{"id":"macos-x86_64","triple":"x86_64-apple-darwin","os":"macos-latest","rosetta":true},{"id":"windows-gnu","triple":"x86_64-pc-windows-gnu","os":"windows-latest","windows":true}]' || '[{"id":"linux-gnu","triple":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"}]') }}
+  # vk::sys and vk::shaders are generated and committed: they must match the
+  # pinned vk.xml and shaders/, and vk::sys's struct layouts the C headers.
+  generated:
+    name: generated code
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install deps (Ubuntu)
-        if: matrix.os == 'ubuntu-latest'
+      - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libvulkan-dev mesa-vulkan-drivers
+          sudo apt-get install -y build-essential libvulkan-dev glslang-tools
+      - run: make gen-check
+      - run: make shaders-check
+      - run: make layout-check
 
-      - name: Install deps (macOS)
-        if: ${{ matrix.os == 'macos-latest' && !matrix.rosetta }}
-        run: brew install molten-vk vulkan-headers vulkan-loader pkg-config
-
-      # Homebrew refuses to install under Rosetta 2, and the arm64 bottles do
-      # not link into an x86_64 library: the Vulkan headers and loader are
-      # built from their pinned release tags for x86_64, into the prefix
-      # Intel Homebrew would use for vulkan-loader, so the install name
-      # libvk.dylib records is the one a user's `brew install vulkan-loader`
-      # provides.
-      - name: Install deps (macOS x86_64 under Rosetta 2)
-        if: matrix.rosetta
-        run: |
-          set -euo pipefail
-          arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-          brew install pkg-config
-          tag=vulkan-sdk-1.4.357.0
-          prefix=/usr/local/opt/vulkan-loader
-          for r in Vulkan-Headers Vulkan-Loader; do
-            git clone -q --depth 1 --branch "$tag" "https://github.com/KhronosGroup/$r" "$RUNNER_TEMP/$r"
-          done
-          cmake -S "$RUNNER_TEMP/Vulkan-Headers" -B "$RUNNER_TEMP/headers-build" -DCMAKE_INSTALL_PREFIX="$prefix"
-          sudo cmake --install "$RUNNER_TEMP/headers-build"
-          cmake -S "$RUNNER_TEMP/Vulkan-Loader" -B "$RUNNER_TEMP/loader-build" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
-            -DVULKAN_HEADERS_INSTALL_DIR="$prefix" -DBUILD_TESTS=OFF
-          cmake --build "$RUNNER_TEMP/loader-build" -j 4
-          sudo cmake --install "$RUNNER_TEMP/loader-build"
-          lib="$prefix/lib/libvulkan.1.dylib"
-          sudo install_name_tool -id "$lib" "$lib"
-          lipo -archs "$lib"
-
-      - name: Install deps (Windows)
-        if: matrix.windows
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            base-devel
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-pkg-config
-            mingw-w64-x86_64-vulkan-devel
-            mingw-w64-x86_64-vulkan-loader
-
-      - name: Build artifact + smoke (glibc / macOS)
-        if: ${{ !matrix.windows && !matrix.rosetta }}
-        run: make smoke
-
-      # `arch -x86_64` makes make and cc default to x86_64; pkg-config looks
-      # only in the x86_64 prefix built above.
-      - name: Build artifact + smoke (macOS x86_64 under Rosetta 2)
-        if: matrix.rosetta
-        env:
-          PKG_CONFIG_LIBDIR: /usr/local/opt/vulkan-loader/lib/pkgconfig
-        run: |
-          arch -x86_64 bash -c 'make smoke'
-          lipo -archs native/libvk.dylib | grep -qx x86_64
-          otool -L native/libvk.dylib
-
-      - name: Build artifact + smoke (Windows gnu)
-        if: matrix.windows
-        shell: msys2 {0}
-        run: |
-          export PATH="$MINGW_PREFIX/bin:/usr/bin:$PATH"
-          make smoke
-
-      # The library this cell built, as the edge / release asset for its
-      # triple (the `publish` job below).
-      - name: Package native library
-        shell: bash
-        run: |
-          set -euo pipefail
-          lib=""
-          for f in native/libvk.so native/libvk.dylib native/libvk.dll; do
-            if [ -f "$f" ]; then lib="$f"; fi
-          done
-          test -n "$lib"
-          mkdir -p dist/pkg/native
-          cp "$lib" dist/pkg/native/
-          tar -C dist/pkg -czf "dist/coil-vulkan-native-${{ matrix.triple }}.tar.gz" native
-          ls -la dist
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-${{ matrix.triple }}
-          path: dist/*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
+  # Headless tests on lavapipe (Mesa's CPU Vulkan 1.3 driver) with the
+  # Khronos validation layer, then vk::present and the examples on SDL3's
+  # offscreen video driver. No GPU and no display: see docs/consume.md.
   test:
-    name: coil test (ubuntu)
+    name: coil test (ubuntu, lavapipe)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      # Private sibling: GITHUB_TOKEN cannot read other private repos.
-      # Optional org/repo secret COIL_CI_TOKEN (repo scope) unlocks it.
+      # Private siblings: GITHUB_TOKEN cannot read other private repos.
+      # Optional org/repo secret COIL_CI_TOKEN (repo scope) unlocks them.
       - uses: actions/checkout@v4
-        id: coil-sdl
-        continue-on-error: true
         with:
           repository: ardax-corp/coil-sdl
-          ref: 8a14390188164bdf7cb6a48b62e1563d3b0aa72e
           path: coil-sdl
+          token: ${{ secrets.COIL_CI_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ardax-corp/coil-stdlib
+          path: coil-stdlib
           token: ${{ secrets.COIL_CI_TOKEN || github.token }}
           persist-credentials: false
 
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libvulkan-dev mesa-vulkan-drivers libsdl2-dev
+          sudo apt-get install -y build-essential cmake libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
 
       # coil comes from the coil-lang `edge` release (a snapshot of its main,
       # rebuilt after every green coil-lang CI run) instead of a source build.
       - name: Install coil (edge)
         uses: ardax-corp/coil-lang/.github/actions/setup-coil@main
 
-      - name: Build native artifact
-        run: |
-          if [ -f coil-sdl/Makefile ]; then
-            make -C coil-sdl
-          else
-            echo "skip: coil-sdl checkout unavailable (private repo / no COIL_CI_TOKEN)"
-            rm -rf coil-sdl
-          fi
-          make
+      # Ubuntu's archive has no SDL3 yet: build the pinned release (cached).
+      - name: Cache SDL3
+        uses: actions/cache@v4
+        with:
+          path: build/sdl3
+          key: sdl3-offscreen-${{ runner.os }}-${{ hashFiles('Makefile') }}
+      - name: Build SDL3
+        run: test -d build/sdl3/lib || make sdl3
 
       - name: Test
-        run: make test
+        run: make test COIL_SDL=coil-sdl COIL_STDLIB=coil-stdlib/src
         env:
-          CI: "true"
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
 
-      - name: Examples (CI / soft-skip)
-        if: hashFiles('coil-sdl/src/sdl.coil', 'coil-sdl/src/sdl.hy') != ''
-        run: make examples-ci
+      - name: Examples
+        run: make examples-ci COIL_SDL=coil-sdl COIL_STDLIB=coil-stdlib/src
         env:
-          COIL_SDL: ${{ github.workspace }}/coil-sdl
-          CI: "true"
-          SDL_VIDEODRIVER: dummy
-
-  # The native library of every target above, once all of CI is green: a
-  # push to main replaces the rolling `edge` pre-release, a v* tag gets a
-  # release of its own. Each archive unpacks `native/libvk.*` into a
-  # coil-vulkan checkout; SHA256SUMS also lists each library for `--dload-pin`.
-  publish:
-    name: publish (${{ github.ref_type == 'tag' && github.ref_name || 'edge' }})
-    needs: [native, test]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: native-*
-          path: dist
-          merge-multiple: true
-
-      - name: Checksums
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          sha256sum -- *.tar.gz > SHA256SUMS
-          for a in *.tar.gz; do
-            d="$(mktemp -d)"
-            tar -C "$d" -xzf "$a"
-            (cd "$d" && sha256sum native/*) | sed "s|  native/|  ${a%.tar.gz}/|" >> SHA256SUMS
-          done
-          cat SHA256SUMS
-
-      - name: Update the edge release
-        if: github.ref == 'refs/heads/main'
-        run: |
-          git tag -f edge "$GITHUB_SHA"
-          git push -f origin refs/tags/edge
-          notes="Rolling pre-release of the coil-vulkan native library, rebuilt from main after every green CI run.
-
-          Commit: ${GITHUB_SHA}
-          Built: $(date -u '+%Y-%m-%d %H:%M UTC')
-
-          Not a stable release: the archives and this tag are replaced on every build.
-          \`coil-vulkan-native-<triple>.tar.gz\` holds \`native/libvk.*\` (unpack it in the package root); \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
-          if gh release view edge >/dev/null 2>&1; then
-            gh release edit edge --prerelease --title "edge" --notes "$notes"
-          else
-            gh release create edge --prerelease --verify-tag --title "edge" --notes "$notes"
-          fi
-          gh release upload edge dist/*.tar.gz dist/SHA256SUMS --clobber
-          # Drop assets this build did not produce (e.g. a removed target).
-          gh release view edge --json assets -q '.assets[].name' | while read -r name; do
-            if [[ ! -e "dist/$name" ]]; then
-              gh release delete-asset edge "$name" --yes
-            fi
-          done
-
-      - name: Publish the tagged release
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          tag="$GITHUB_REF_NAME"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --verify-tag --title "$tag" \
-              --notes "coil-vulkan $tag: \`coil-vulkan-native-<triple>.tar.gz\` holds \`native/libvk.*\` (unpack it in the package root); \`SHA256SUMS\` lists the archives and the libraries (for \`--dload-pin\`)."
-          fi
-          gh release upload "$tag" dist/*.tar.gz dist/SHA256SUMS --clobber
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
