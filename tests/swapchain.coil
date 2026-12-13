@@ -3,11 +3,19 @@
 // window system. Skipped when the driver has no headless surfaces.
 
 use tests::assert;
-use vk::gpu::{Gpu, GpuOptions, validation_errors};
-use vk::util::{VkError, check, instance_extensions, has_name};
-use vk::swapchain::{Swapchain, PresentMode};
-use vk::sys::{HeadlessSurfaceEXT, new_VkHeadlessSurfaceCreateInfoEXT};
-use vk::sys::{VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+use vk::gpu::Gpu;
+use vk::gpu::GpuOptions;
+use vk::gpu::validation_errors;
+use vk::util::VkError;
+use vk::util::check;
+use vk::util::instance_extensions;
+use vk::util::has_name;
+use vk::swapchain::Swapchain;
+use vk::swapchain::PresentMode;
+use vk::sys::HeadlessSurfaceEXT;
+use vk::sys::new_VkHeadlessSurfaceCreateInfoEXT;
+use vk::sys::VK_KHR_SURFACE_EXTENSION_NAME;
+use vk::sys::VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME;
 
 fn ok<T>(Result<T, VkError> r) -> T {
     return match r {
@@ -23,7 +31,10 @@ fn headless_surface(int instance) -> Result<int, string> {
     }
     let create = table.vkCreateHeadlessSurfaceEXT;
     let out: Vec<int> = [0];
-    return match check(create(instance, new_VkHeadlessSurfaceCreateInfoEXT(), 0, out), "vkCreateHeadlessSurfaceEXT") {
+    return match check(
+        create(instance, new_VkHeadlessSurfaceCreateInfoEXT(), 0, out),
+        "vkCreateHeadlessSurfaceEXT",
+    ) {
         Result::Ok(_) => Result::Ok(out[0]),
         Result::Err(e) => Result::Err(e.message()),
     };
@@ -34,7 +45,10 @@ fn headless_gpu() -> Option<Gpu> {
         return Option::None;
     }
     let options = GpuOptions::headless("coil-vulkan swapchain test");
-    options.instance_extensions = [VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME];
+    options.instance_extensions = [
+        VK_KHR_SURFACE_EXTENSION_NAME,
+        VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME,
+    ];
     options.present = true;
     return Option::Some(ok(Gpu::create_with_surface(options, headless_surface)));
 }

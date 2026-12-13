@@ -9,14 +9,18 @@
 // it. Resizes are followed; a minimized window skips frames. For more than
 // these calls, use `ctx.gpu` and `ctx.swapchain.frame(...)` directly.
 
-use sdl3::vulkan::{Vulkan};
-use sdl3::sys::{SDL_GetWindowSizeInPixels, SDL_GetWindowFlags, zeros, i32_at};
-use vk::gpu::{Gpu, GpuOptions};
-use vk::util::{VkError};
-use vk::swapchain::{Swapchain};
-use vk::sys::{VK_PRESENT_MODE_FIFO_KHR};
+use sdl3::vulkan::Vulkan;
+use sdl3::sys::SDL_GetWindowSizeInPixels;
+use sdl3::sys::SDL_GetWindowFlags;
+use sdl3::sys::zeros;
+use sdl3::sys::i32_at;
+use vk::gpu::Gpu;
+use vk::gpu::GpuOptions;
+use vk::util::VkError;
+use vk::swapchain::Swapchain;
+use vk::sys::VK_PRESENT_MODE_FIFO_KHR;
 
-pub use vk::swapchain::{PresentMode};
+pub use vk::swapchain::PresentMode;
 
 /// `SDL_WINDOW_MINIMIZED`.
 const WINDOW_MINIMIZED: int = 64;

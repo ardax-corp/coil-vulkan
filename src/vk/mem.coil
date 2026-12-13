@@ -10,7 +10,7 @@
 // pcre2: no `extern "c"` and no extra grant.
 
 use ffi::types::{Bytes, ConstBytes};
-use string::{from_bytes};
+use string::from_bytes;
 
 extern "vulkan" {
     fn calloc(int count, int size) -> int;
@@ -49,13 +49,17 @@ impl Arena {
     /// `size` zeroed bytes, aligned to `align` (at most 16, as malloc's).
     /// Panics when C's allocator fails.
     pub fn alloc(int size, int align) -> int {
-        let n = if size < 1 { 1 } else { size };
+        let n = if size < 1 {
+            1
+        } else {
+            size
+        };
         let p = calloc(1, n);
         if p == 0 {
-            panic("vk::mem::Arena: out of memory");
+            panic "vk::mem::Arena: out of memory";
         }
         if align > 16 && p % align != 0 {
-            panic("vk::mem::Arena: alignment above 16");
+            panic "vk::mem::Arena: alignment above 16";
         }
         self.blocks.push(p);
         return p;

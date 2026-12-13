@@ -1,13 +1,17 @@
 // Clears an SDL3 window to a shifting color each frame, through
 // vk::present. Quits on close, or after a few frames when CI is set.
 
-use io::sync::{println};
-use env::{var};
-use clock::{sleep_ms};
-use sdl3::app::{Sdl, INIT_VIDEO};
-use sdl3::video::{Window, WINDOW_VULKAN, WINDOW_RESIZABLE};
-use sdl3::events::{Events, Event};
-use vk::present::{from_window};
+use io::sync::println;
+use env::var;
+use clock::sleep_ms;
+use sdl3::app::Sdl;
+use sdl3::app::INIT_VIDEO;
+use sdl3::video::Window;
+use sdl3::video::WINDOW_VULKAN;
+use sdl3::video::WINDOW_RESIZABLE;
+use sdl3::events::Events;
+use sdl3::events::Event;
+use vk::present::from_window;
 
 /// Drains the event queue: whether it held a quit.
 fn quit_requested() -> bool {
@@ -22,7 +26,7 @@ fn quit_requested() -> bool {
             Option::None => {
                 more = false;
             },
-        };
+        }
     }
     return quit;
 }
@@ -33,7 +37,12 @@ fn main() {
         let _ = println("skip: no SDL video");
         return;
     }
-    let window = match Window::create("coil-vulkan clear", 320, 240, WINDOW_VULKAN | WINDOW_RESIZABLE) {
+    let window = match Window::create(
+        "coil-vulkan clear",
+        320,
+        240,
+        WINDOW_VULKAN | WINDOW_RESIZABLE,
+    ) {
         Result::Ok(w) => w,
         Result::Err(e) => {
             let _ = println("skip: " + e);
@@ -59,7 +68,7 @@ fn main() {
                 let _ = println(e.message());
                 break;
             },
-        };
+        }
         frame = frame + 1;
         sleep_ms(16);
     }

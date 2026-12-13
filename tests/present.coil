@@ -4,10 +4,15 @@
 // from_window fails cleanly.
 
 use tests::assert;
-use sdl3::app::{Sdl, INIT_VIDEO};
-use sdl3::video::{Window, WINDOW_VULKAN, WINDOW_RESIZABLE};
-use vk::gpu::{validation_errors};
-use vk::present::{Context, PresentMode, from_window};
+use sdl3::app::Sdl;
+use sdl3::app::INIT_VIDEO;
+use sdl3::video::Window;
+use sdl3::video::WINDOW_VULKAN;
+use sdl3::video::WINDOW_RESIZABLE;
+use vk::gpu::validation_errors;
+use vk::present::Context;
+use vk::present::PresentMode;
+use vk::present::from_window;
 
 fn pattern(int w, int h) -> Vec<byte> {
     let px: Vec<byte> = [];
@@ -22,7 +27,12 @@ fn pattern(int w, int h) -> Vec<byte> {
 
 test("the v1 present calls draw into an SDL3 window") {
     assert!(Sdl::init(INIT_VIDEO).is_ok());
-    let window = match Window::create("coil-vulkan present test", 96, 64, WINDOW_VULKAN | WINDOW_RESIZABLE) {
+    let window = match Window::create(
+        "coil-vulkan present test",
+        96,
+        64,
+        WINDOW_VULKAN | WINDOW_RESIZABLE,
+    ) {
         Result::Ok(w) => w,
         Result::Err(e) => {
             // The dummy driver refuses Vulkan windows.

@@ -3,15 +3,19 @@
 // swapchain image, scaled). Quits on close, or after a few frames when CI
 // is set. COIL_VK_BUF_WIDTH / COIL_VK_BUF_HEIGHT set the buffer's size.
 
-use io::sync::{println};
-use env::{var};
-use string::{format};
-use conv::{parse_int};
-use clock::{mono_nanos};
-use sdl3::app::{Sdl, INIT_VIDEO};
-use sdl3::video::{Window, WINDOW_VULKAN, WINDOW_RESIZABLE};
-use sdl3::events::{Events, Event};
-use vk::present::{from_window};
+use io::sync::println;
+use env::var;
+use string::format;
+use conv::parse_int;
+use clock::mono_nanos;
+use sdl3::app::Sdl;
+use sdl3::app::INIT_VIDEO;
+use sdl3::video::Window;
+use sdl3::video::WINDOW_VULKAN;
+use sdl3::video::WINDOW_RESIZABLE;
+use sdl3::events::Events;
+use sdl3::events::Event;
+use vk::present::from_window;
 
 /// Drains the event queue: whether it held a quit.
 fn quit_requested() -> bool {
@@ -26,7 +30,7 @@ fn quit_requested() -> bool {
             Option::None => {
                 more = false;
             },
-        };
+        }
     }
     return quit;
 }
@@ -95,7 +99,12 @@ fn main() {
         let _ = println("skip: no SDL video");
         return;
     }
-    let window = match Window::create("coil-vulkan mandelbrot", 640, 480, WINDOW_VULKAN | WINDOW_RESIZABLE) {
+    let window = match Window::create(
+        "coil-vulkan mandelbrot",
+        640,
+        480,
+        WINDOW_VULKAN | WINDOW_RESIZABLE,
+    ) {
         Result::Ok(w) => w,
         Result::Err(e) => {
             let _ = println("skip: " + e);

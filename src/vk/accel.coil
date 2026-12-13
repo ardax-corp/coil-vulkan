@@ -5,33 +5,66 @@
 // `VK_KHR_acceleration_structure` and `VK_KHR_deferred_host_operations`
 // extensions (`accel_extensions`, `accel_features`).
 
-use vk::gpu::{Gpu};
-use vk::mem::{Arena, read_u64s, read_bytes};
-use vk::resources::{Buffer, Commands};
-use vk::util::{VkError, check};
-use vk::sys::{AccelerationStructureKHR, VkAccelerationStructureGeometryKHR, VkAccelerationStructureGeometryDataKHR};
-use vk::sys::{VkAccelerationStructureInstanceKHR, VkAccelerationStructureBuildGeometryInfoKHR};
-use vk::sys::{VkDependencyInfo, new_VkMemoryBarrier2, new_VkDependencyInfo, vkCmdPipelineBarrier2};
-use vk::sys::{new_VkAccelerationStructureGeometryKHR, new_VkAccelerationStructureGeometryTrianglesDataKHR, new_VkAccelerationStructureGeometryInstancesDataKHR};
-use vk::sys::{put_VkAccelerationStructureGeometryTrianglesDataKHR, put_VkAccelerationStructureGeometryInstancesDataKHR};
-use vk::sys::{new_VkAccelerationStructureBuildGeometryInfoKHR, new_VkAccelerationStructureBuildSizesInfoKHR};
-use vk::sys::{put_VkAccelerationStructureBuildSizesInfoKHR, read_VkAccelerationStructureBuildSizesInfoKHR};
-use vk::sys::{put_VkAccelerationStructureBuildRangeInfoKHR, put_VkAccelerationStructureInstanceKHR_array};
-use vk::sys::{new_VkAccelerationStructureCreateInfoKHR, new_VkAccelerationStructureDeviceAddressInfoKHR};
-use vk::sys::{new_VkPhysicalDeviceAccelerationStructureFeaturesKHR, put_VkPhysicalDeviceAccelerationStructureFeaturesKHR};
-use vk::sys::{VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
-use vk::sys::{VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR};
-use vk::sys::{VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT};
-use vk::sys::{VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR};
-use vk::sys::{VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR};
-use vk::sys::{VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR, VK_GEOMETRY_TYPE_TRIANGLES_KHR, VK_GEOMETRY_TYPE_INSTANCES_KHR};
-use vk::sys::{VK_GEOMETRY_OPAQUE_BIT_KHR, VK_FORMAT_R32G32B32_SFLOAT, VK_INDEX_TYPE_NONE_KHR};
-use vk::sys::{VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR};
-use vk::sys::{VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+use vk::gpu::Gpu;
+use vk::mem::Arena;
+use vk::mem::read_u64s;
+use vk::mem::read_bytes;
+use vk::resources::Buffer;
+use vk::resources::Commands;
+use vk::util::VkError;
+use vk::util::check;
+use vk::sys::AccelerationStructureKHR;
+use vk::sys::VkAccelerationStructureGeometryKHR;
+use vk::sys::VkAccelerationStructureGeometryDataKHR;
+use vk::sys::VkAccelerationStructureInstanceKHR;
+use vk::sys::VkAccelerationStructureBuildGeometryInfoKHR;
+use vk::sys::VkDependencyInfo;
+use vk::sys::new_VkMemoryBarrier2;
+use vk::sys::new_VkDependencyInfo;
+use vk::sys::vkCmdPipelineBarrier2;
+use vk::sys::new_VkAccelerationStructureGeometryKHR;
+use vk::sys::new_VkAccelerationStructureGeometryTrianglesDataKHR;
+use vk::sys::new_VkAccelerationStructureGeometryInstancesDataKHR;
+use vk::sys::put_VkAccelerationStructureGeometryTrianglesDataKHR;
+use vk::sys::put_VkAccelerationStructureGeometryInstancesDataKHR;
+use vk::sys::new_VkAccelerationStructureBuildGeometryInfoKHR;
+use vk::sys::new_VkAccelerationStructureBuildSizesInfoKHR;
+use vk::sys::put_VkAccelerationStructureBuildSizesInfoKHR;
+use vk::sys::read_VkAccelerationStructureBuildSizesInfoKHR;
+use vk::sys::put_VkAccelerationStructureBuildRangeInfoKHR;
+use vk::sys::put_VkAccelerationStructureInstanceKHR_array;
+use vk::sys::new_VkAccelerationStructureCreateInfoKHR;
+use vk::sys::new_VkAccelerationStructureDeviceAddressInfoKHR;
+use vk::sys::new_VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+use vk::sys::put_VkPhysicalDeviceAccelerationStructureFeaturesKHR;
+use vk::sys::VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
+use vk::sys::VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
+use vk::sys::VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+use vk::sys::VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+use vk::sys::VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+use vk::sys::VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+use vk::sys::VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+use vk::sys::VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+use vk::sys::VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+use vk::sys::VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR;
+use vk::sys::VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+use vk::sys::VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+use vk::sys::VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+use vk::sys::VK_GEOMETRY_TYPE_INSTANCES_KHR;
+use vk::sys::VK_GEOMETRY_OPAQUE_BIT_KHR;
+use vk::sys::VK_FORMAT_R32G32B32_SFLOAT;
+use vk::sys::VK_INDEX_TYPE_NONE_KHR;
+use vk::sys::VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+use vk::sys::VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+use vk::sys::VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+use vk::sys::VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
 /// The device extensions acceleration structures need.
 fn accel_extensions() -> Vec<string> {
-    return [VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME];
+    return [
+        VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+    ];
 }
 
 /// A `VkPhysicalDeviceAccelerationStructureFeaturesKHR` turning on
@@ -86,7 +119,9 @@ fn triangle_geometry(int vertices, int count) -> VkAccelerationStructureGeometry
     t.indexType = VK_INDEX_TYPE_NONE_KHR;
     let g = new_VkAccelerationStructureGeometryKHR();
     g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-    g.geometry = { data: geometry_words(put_VkAccelerationStructureGeometryTrianglesDataKHR(arena, t), 64) };
+    g.geometry = {
+        data: geometry_words(put_VkAccelerationStructureGeometryTrianglesDataKHR(arena, t), 64),
+    };
     g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
     return g;
 }
@@ -98,7 +133,9 @@ fn instance_geometry(int instances) -> VkAccelerationStructureGeometryKHR {
     i.data = { data: [instances] };
     let g = new_VkAccelerationStructureGeometryKHR();
     g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
-    g.geometry = { data: geometry_words(put_VkAccelerationStructureGeometryInstancesDataKHR(arena, i), 32) };
+    g.geometry = {
+        data: geometry_words(put_VkAccelerationStructureGeometryInstancesDataKHR(arena, i), 32),
+    };
     g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
     return g;
 }
@@ -117,9 +154,17 @@ fn instance(int blas, int index) -> VkAccelerationStructureInstanceKHR {
 }
 
 /// A device-local buffer of the instances, as a top level build reads them.
-fn instance_buffer(Gpu gpu, Vec<VkAccelerationStructureInstanceKHR> instances) -> Result<Buffer, VkError> {
+fn instance_buffer(
+    Gpu gpu,
+    Vec<VkAccelerationStructureInstanceKHR> instances,
+) -> Result<Buffer, VkError> {
     let size = 64 * instances.len();
-    let b = Buffer::host(gpu, size, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)?;
+    let b = Buffer::host(
+        gpu,
+        size,
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+    )?;
     let arena = Arena::new();
     let p = put_VkAccelerationStructureInstanceKHR_array(arena, instances);
     b.write_bytes(read_bytes(p, size));
@@ -128,7 +173,14 @@ fn instance_buffer(Gpu gpu, Vec<VkAccelerationStructureInstanceKHR> instances) -
 
 /// Builds a `kind` (`VK_ACCELERATION_STRUCTURE_TYPE_*`) structure of
 /// `geometry` holding `count` primitives, waiting for the build.
-fn build(Gpu gpu, AccelerationStructureKHR table, Commands cmds, int kind, VkAccelerationStructureGeometryKHR geometry, int count) -> Result<AccelStructure, VkError> {
+fn build(
+    Gpu gpu,
+    AccelerationStructureKHR table,
+    Commands cmds,
+    int kind,
+    VkAccelerationStructureGeometryKHR geometry,
+    int count,
+) -> Result<AccelStructure, VkError> {
     let device = gpu.device;
     let arena = Arena::new();
     let info = new_VkAccelerationStructureBuildGeometryInfoKHR();
@@ -137,11 +189,20 @@ fn build(Gpu gpu, AccelerationStructureKHR table, Commands cmds, int kind, VkAcc
     info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     info.geometryCount = 1;
     info.pGeometries = [geometry];
-    let sizes_at = put_VkAccelerationStructureBuildSizesInfoKHR(arena, new_VkAccelerationStructureBuildSizesInfoKHR());
+    let sizes_at = put_VkAccelerationStructureBuildSizesInfoKHR(
+        arena,
+        new_VkAccelerationStructureBuildSizesInfoKHR(),
+    );
     let get_sizes = table.vkGetAccelerationStructureBuildSizesKHR;
     get_sizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, [count], sizes_at);
     let sizes = read_VkAccelerationStructureBuildSizesInfoKHR(sizes_at);
-    let storage = Buffer::create(gpu, sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
+    let storage = Buffer::create(
+        gpu,
+        sizes.accelerationStructureSize,
+        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    )?;
     let create = new_VkAccelerationStructureCreateInfoKHR();
     create.buffer = storage.buffer;
     create.size = sizes.accelerationStructureSize;
@@ -152,10 +213,18 @@ fn build(Gpu gpu, AccelerationStructureKHR table, Commands cmds, int kind, VkAcc
     let handle = out[0];
     // Scratch, its address rounded up to 256 (above any device's
     // minAccelerationStructureScratchOffsetAlignment).
-    let scratch = Buffer::create(gpu, sizes.buildScratchSize + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)?;
+    let scratch = Buffer::create(
+        gpu,
+        sizes.buildScratchSize + 256,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    )?;
     info.dstAccelerationStructure = handle;
     info.scratchData = { data: [(scratch.address + 255) / 256 * 256] };
-    let range = put_VkAccelerationStructureBuildRangeInfoKHR(arena, { primitiveCount: count, primitiveOffset: 0, firstVertex: 0, transformOffset: 0 });
+    let range = put_VkAccelerationStructureBuildRangeInfoKHR(
+        arena,
+        { primitiveCount: count, primitiveOffset: 0, firstVertex: 0, transformOffset: 0 },
+    );
     let cb = cmds.begin()?;
     let build_fn = table.vkCmdBuildAccelerationStructuresKHR;
     build_fn(cb, 1, [info], arena.u64s([range]));
@@ -183,11 +252,37 @@ fn build_barrier() -> VkDependencyInfo {
 }
 
 /// A bottom level structure of `count` triangles at device address `vertices`.
-fn build_triangles(Gpu gpu, AccelerationStructureKHR table, Commands cmds, int vertices, int count) -> Result<AccelStructure, VkError> {
-    return build(gpu, table, cmds, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, triangle_geometry(vertices, count), count);
+fn build_triangles(
+    Gpu gpu,
+    AccelerationStructureKHR table,
+    Commands cmds,
+    int vertices,
+    int count,
+) -> Result<AccelStructure, VkError> {
+    return build(
+        gpu,
+        table,
+        cmds,
+        VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+        triangle_geometry(vertices, count),
+        count,
+    );
 }
 
 /// A top level structure of `count` instances at device address `instances`.
-fn build_instances(Gpu gpu, AccelerationStructureKHR table, Commands cmds, int instances, int count) -> Result<AccelStructure, VkError> {
-    return build(gpu, table, cmds, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, instance_geometry(instances), count);
+fn build_instances(
+    Gpu gpu,
+    AccelerationStructureKHR table,
+    Commands cmds,
+    int instances,
+    int count,
+) -> Result<AccelStructure, VkError> {
+    return build(
+        gpu,
+        table,
+        cmds,
+        VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
+        instance_geometry(instances),
+        count,
+    );
 }

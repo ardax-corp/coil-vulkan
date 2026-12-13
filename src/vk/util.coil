@@ -3,27 +3,9 @@
 // arrays, clear values, memory type search and the debug messenger's
 // callback address.
 
-use prelude::ffi::{f32_bits};
-use string::{format};
-use vk::sys::{VkClearColorValue, VkClearValue, VkExtensionProperties, VkLayerProperties};
-use vk::sys::{VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkQueueFamilyProperties};
-use vk::sys::{VkSurfaceFormatKHR, VkSurfaceCapabilitiesKHR, VkMemoryType};
-use vk::sys::{VkPhysicalDeviceMemoryProperties_memoryTypes};
-use vk::sys::{new_VkExtensionProperties, new_VkLayerProperties, new_VkQueueFamilyProperties};
-use vk::sys::{new_VkPhysicalDeviceMemoryProperties, new_VkPhysicalDeviceProperties};
-use vk::sys::{new_VkSurfaceFormatKHR, new_VkSurfaceCapabilitiesKHR};
-use vk::sys::{vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices_count};
-use vk::sys::{vkGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties_count};
-use vk::sys::{vkEnumerateInstanceExtensionProperties, vkEnumerateInstanceExtensionProperties_count};
-use vk::sys::{vkEnumerateDeviceExtensionProperties, vkEnumerateDeviceExtensionProperties_count};
-use vk::sys::{vkEnumerateInstanceLayerProperties, vkEnumerateInstanceLayerProperties_count};
-use vk::sys::{vkGetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceProperties};
-use vk::sys::{vkGetSwapchainImagesKHR, vkGetSwapchainImagesKHR_count};
-use vk::sys::{vkGetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR_count};
-use vk::sys::{vkGetPhysicalDeviceSurfacePresentModesKHR, vkGetPhysicalDeviceSurfacePresentModesKHR_count};
-use vk::sys::{vkGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceSupportKHR};
-use vk::sys::{vkEnumerateInstanceVersion};
-use vk::sys::{VK_SUCCESS, VK_INCOMPLETE};
+use prelude::ffi::f32_bits;
+use string::format;
+use vk::sys::{VkClearColorValue, VkClearValue, VkExtensionProperties, VkLayerProperties, VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkQueueFamilyProperties, VkSurfaceFormatKHR, VkSurfaceCapabilitiesKHR, VkMemoryType, VkPhysicalDeviceMemoryProperties_memoryTypes, new_VkExtensionProperties, new_VkLayerProperties, new_VkQueueFamilyProperties, new_VkPhysicalDeviceMemoryProperties, new_VkPhysicalDeviceProperties, new_VkSurfaceFormatKHR, new_VkSurfaceCapabilitiesKHR, vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices_count, vkGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties_count, vkEnumerateInstanceExtensionProperties, vkEnumerateInstanceExtensionProperties_count, vkEnumerateDeviceExtensionProperties, vkEnumerateDeviceExtensionProperties_count, vkEnumerateInstanceLayerProperties, vkEnumerateInstanceLayerProperties_count, vkGetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceProperties, vkGetSwapchainImagesKHR, vkGetSwapchainImagesKHR_count, vkGetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR_count, vkGetPhysicalDeviceSurfacePresentModesKHR, vkGetPhysicalDeviceSurfacePresentModesKHR_count, vkGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceSupportKHR, vkEnumerateInstanceVersion, VK_SUCCESS, VK_INCOMPLETE};
 
 // The C address of `cb` for `VkDebugUtilsMessengerCreateInfoEXT`'s
 // `pfnUserCallback`: call it as `debug_callback_address(on_message, 0, 0)`
@@ -35,7 +17,11 @@ use vk::sys::{VK_SUCCESS, VK_INCOMPLETE};
 // returns 0 (`VK_FALSE`).
 extern "vulkan" {
     #[symbol("memcpy")]
-    fn debug_callback_address(fn(int severity, int types, int data, int user) -> int cb, int src, int n) -> int;
+    fn debug_callback_address(
+        fn(int severity, int types, int data, int user) -> int cb,
+        int src,
+        int n,
+    ) -> int;
 }
 
 /// A Vulkan call that did not return `VK_SUCCESS`: its `VkResult` and what
@@ -210,24 +196,36 @@ fn extension_names(Vec<VkExtensionProperties> props) -> Vec<string> {
 /// The names of the instance extensions the loader and its layers offer.
 fn instance_extensions() -> Result<Vec<string>, VkError> {
     let n: Vec<int> = [0];
-    check(vkEnumerateInstanceExtensionProperties_count(0, n, 0), "vkEnumerateInstanceExtensionProperties")?;
+    check(
+        vkEnumerateInstanceExtensionProperties_count(0, n, 0),
+        "vkEnumerateInstanceExtensionProperties",
+    )?;
     let out: Vec<VkExtensionProperties> = [];
     for i in 0..n[0] {
         out.push(new_VkExtensionProperties());
     }
-    check_ok(vkEnumerateInstanceExtensionProperties(0, n, out), "vkEnumerateInstanceExtensionProperties")?;
+    check_ok(
+        vkEnumerateInstanceExtensionProperties(0, n, out),
+        "vkEnumerateInstanceExtensionProperties",
+    )?;
     return Result::Ok(extension_names(out));
 }
 
 /// The names of `pd`'s device extensions.
 fn device_extensions(int pd) -> Result<Vec<string>, VkError> {
     let n: Vec<int> = [0];
-    check(vkEnumerateDeviceExtensionProperties_count(pd, 0, n, 0), "vkEnumerateDeviceExtensionProperties")?;
+    check(
+        vkEnumerateDeviceExtensionProperties_count(pd, 0, n, 0),
+        "vkEnumerateDeviceExtensionProperties",
+    )?;
     let out: Vec<VkExtensionProperties> = [];
     for i in 0..n[0] {
         out.push(new_VkExtensionProperties());
     }
-    check_ok(vkEnumerateDeviceExtensionProperties(pd, 0, n, out), "vkEnumerateDeviceExtensionProperties")?;
+    check_ok(
+        vkEnumerateDeviceExtensionProperties(pd, 0, n, out),
+        "vkEnumerateDeviceExtensionProperties",
+    )?;
     return Result::Ok(extension_names(out));
 }
 
@@ -283,28 +281,43 @@ fn swapchain_images(int device, int swapchain) -> Result<Vec<int>, VkError> {
 /// The formats `pd` can present `surface` in.
 fn surface_formats(int pd, int surface) -> Result<Vec<VkSurfaceFormatKHR>, VkError> {
     let n: Vec<int> = [0];
-    check(vkGetPhysicalDeviceSurfaceFormatsKHR_count(pd, surface, n, 0), "vkGetPhysicalDeviceSurfaceFormatsKHR")?;
+    check(
+        vkGetPhysicalDeviceSurfaceFormatsKHR_count(pd, surface, n, 0),
+        "vkGetPhysicalDeviceSurfaceFormatsKHR",
+    )?;
     let out: Vec<VkSurfaceFormatKHR> = [];
     for i in 0..n[0] {
         out.push(new_VkSurfaceFormatKHR());
     }
-    check_ok(vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, n, out), "vkGetPhysicalDeviceSurfaceFormatsKHR")?;
+    check_ok(
+        vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, n, out),
+        "vkGetPhysicalDeviceSurfaceFormatsKHR",
+    )?;
     return Result::Ok(out);
 }
 
 /// The present modes `pd` offers for `surface` (`VK_PRESENT_MODE_*`).
 fn present_modes(int pd, int surface) -> Result<Vec<int>, VkError> {
     let n: Vec<int> = [0];
-    check(vkGetPhysicalDeviceSurfacePresentModesKHR_count(pd, surface, n, 0), "vkGetPhysicalDeviceSurfacePresentModesKHR")?;
+    check(
+        vkGetPhysicalDeviceSurfacePresentModesKHR_count(pd, surface, n, 0),
+        "vkGetPhysicalDeviceSurfacePresentModesKHR",
+    )?;
     let out = zeros(n[0]);
-    check_ok(vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surface, n, out), "vkGetPhysicalDeviceSurfacePresentModesKHR")?;
+    check_ok(
+        vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surface, n, out),
+        "vkGetPhysicalDeviceSurfacePresentModesKHR",
+    )?;
     return Result::Ok(out);
 }
 
 /// `surface`'s current capabilities on `pd` (extent, image counts).
 fn surface_capabilities(int pd, int surface) -> Result<VkSurfaceCapabilitiesKHR, VkError> {
     let caps = new_VkSurfaceCapabilitiesKHR();
-    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surface, mut caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?;
+    check(
+        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surface, mut caps),
+        "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+    )?;
     return Result::Ok(caps);
 }
 
