@@ -29,8 +29,11 @@ Generated from `vk.xml` (`make gen`); the header comment of
 
   Tables: `DebugUtilsEXT`, `DeferredHostOperationsKHR`,
   `AccelerationStructureKHR`, `MeshShaderEXT`,
-  `PipelineExecutablePropertiesKHR`, `HeadlessSurfaceEXT`. Ray queries need
-  no commands of their own: enable `VK_KHR_ray_query` and its feature.
+  `PipelineExecutablePropertiesKHR`, `HeadlessSurfaceEXT`,
+  `RayTracingPipelineKHR`. Ray queries need no commands of their own: enable
+  `VK_KHR_ray_query` and its feature. `VK_EXT_shader_image_atomic_int64`,
+  `VK_KHR_ray_tracing_position_fetch` and `VK_KHR_pipeline_library` bring
+  their feature structs and constants only.
 
 ## vk::gpu
 

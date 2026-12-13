@@ -90,6 +90,10 @@ const VK_KHR_RAY_QUERY_EXTENSION_NAME: string = "VK_KHR_ray_query";
 const VK_KHR_SPIRV_1_4_EXTENSION_NAME: string = "VK_KHR_spirv_1_4";
 const VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME: string = "VK_KHR_shader_float_controls";
 const VK_EXT_MESH_SHADER_EXTENSION_NAME: string = "VK_EXT_mesh_shader";
+const VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME: string = "VK_EXT_shader_image_atomic_int64";
+const VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME: string = "VK_KHR_pipeline_library";
+const VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME: string = "VK_KHR_ray_tracing_pipeline";
+const VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME: string = "VK_KHR_ray_tracing_position_fetch";
 const VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME: string = "VK_KHR_pipeline_executable_properties";
 const VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME: string = "VK_EXT_headless_surface";
 const VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME: string = "VK_KHR_portability_enumeration";
@@ -221,6 +225,7 @@ const VK_BUFFER_CREATE_SPARSE_ALIASED_BIT: int = 4;
 const VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT: int = 131072;
 const VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR: int = 524288;
 const VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR: int = 1048576;
+const VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR: int = 1024;
 const VK_BUFFER_USAGE_TRANSFER_SRC_BIT: int = 1;
 const VK_BUFFER_USAGE_TRANSFER_DST_BIT: int = 2;
 const VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT: int = 4;
@@ -232,6 +237,7 @@ const VK_BUFFER_USAGE_VERTEX_BUFFER_BIT: int = 128;
 const VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT: int = 256;
 
 // VkBuildAccelerationStructureFlagBitsKHR
+const VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_KHR: int = 2048;
 const VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR: int = 1;
 const VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR: int = 2;
 const VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR: int = 4;
@@ -412,6 +418,7 @@ const VK_DYNAMIC_STATE_STENCIL_OP: int = 1000267011;
 const VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE: int = 1000377001;
 const VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE: int = 1000377002;
 const VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE: int = 1000377004;
+const VK_DYNAMIC_STATE_RAY_TRACING_PIPELINE_STACK_SIZE_KHR: int = 1000347000;
 const VK_DYNAMIC_STATE_VIEWPORT: int = 0;
 const VK_DYNAMIC_STATE_SCISSOR: int = 1;
 const VK_DYNAMIC_STATE_LINE_WIDTH: int = 2;
@@ -956,6 +963,7 @@ const VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: int = 3;
 const VK_PHYSICAL_DEVICE_TYPE_CPU: int = 4;
 
 // VkPipelineBindPoint
+const VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR: int = 1000165000;
 const VK_PIPELINE_BIND_POINT_GRAPHICS: int = 0;
 const VK_PIPELINE_BIND_POINT_COMPUTE: int = 1;
 
@@ -970,6 +978,14 @@ const VK_PIPELINE_CREATE_VIEW_INDEX_FROM_DEVICE_INDEX_BIT: int = 8;
 const VK_PIPELINE_CREATE_DISPATCH_BASE_BIT: int = 16;
 const VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT: int = 256;
 const VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT: int = 512;
+const VK_PIPELINE_CREATE_LIBRARY_BIT_KHR: int = 2048;
+const VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_ANY_HIT_SHADERS_BIT_KHR: int = 16384;
+const VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS_BIT_KHR: int = 32768;
+const VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_MISS_SHADERS_BIT_KHR: int = 65536;
+const VK_PIPELINE_CREATE_RAY_TRACING_NO_NULL_INTERSECTION_SHADERS_BIT_KHR: int = 131072;
+const VK_PIPELINE_CREATE_RAY_TRACING_SKIP_TRIANGLES_BIT_KHR: int = 4096;
+const VK_PIPELINE_CREATE_RAY_TRACING_SKIP_AABBS_BIT_KHR: int = 8192;
+const VK_PIPELINE_CREATE_RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY_BIT_KHR: int = 524288;
 const VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR: int = 64;
 const VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR: int = 128;
 const VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT: int = 1;
@@ -996,6 +1012,7 @@ const VK_PIPELINE_STAGE_NONE: int = 0;
 const VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR: int = 33554432;
 const VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT: int = 524288;
 const VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT: int = 1048576;
+const VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR: int = 2097152;
 const VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT: int = 1;
 const VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT: int = 2;
 const VK_PIPELINE_STAGE_VERTEX_INPUT_BIT: int = 4;
@@ -1016,6 +1033,7 @@ const VK_PIPELINE_STAGE_ALL_COMMANDS_BIT: int = 65536;
 
 // VkPipelineStageFlagBits2
 const VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR: int = 33554432;
+const VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR: int = 2097152;
 const VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT: int = 524288;
 const VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT: int = 1048576;
 const VK_PIPELINE_STAGE_2_NONE: int = 0;
@@ -1110,6 +1128,11 @@ const VK_QUEUE_GRAPHICS_BIT: int = 1;
 const VK_QUEUE_COMPUTE_BIT: int = 2;
 const VK_QUEUE_TRANSFER_BIT: int = 4;
 const VK_QUEUE_SPARSE_BINDING_BIT: int = 8;
+
+// VkRayTracingShaderGroupTypeKHR
+const VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR: int = 0;
+const VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR: int = 1;
+const VK_RAY_TRACING_SHADER_GROUP_TYPE_PROCEDURAL_HIT_GROUP_KHR: int = 2;
 
 // VkRenderingFlagBits
 const VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT: int = 1;
@@ -1208,9 +1231,21 @@ const VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_32_BIT_ONLY: int = 0;
 const VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL: int = 1;
 const VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE: int = 2;
 
+// VkShaderGroupShaderKHR
+const VK_SHADER_GROUP_SHADER_GENERAL_KHR: int = 0;
+const VK_SHADER_GROUP_SHADER_CLOSEST_HIT_KHR: int = 1;
+const VK_SHADER_GROUP_SHADER_ANY_HIT_KHR: int = 2;
+const VK_SHADER_GROUP_SHADER_INTERSECTION_KHR: int = 3;
+
 // VkShaderStageFlagBits
 const VK_SHADER_STAGE_TASK_BIT_EXT: int = 64;
 const VK_SHADER_STAGE_MESH_BIT_EXT: int = 128;
+const VK_SHADER_STAGE_RAYGEN_BIT_KHR: int = 256;
+const VK_SHADER_STAGE_ANY_HIT_BIT_KHR: int = 512;
+const VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR: int = 1024;
+const VK_SHADER_STAGE_MISS_BIT_KHR: int = 2048;
+const VK_SHADER_STAGE_INTERSECTION_BIT_KHR: int = 4096;
+const VK_SHADER_STAGE_CALLABLE_BIT_KHR: int = 8192;
 const VK_SHADER_STAGE_VERTEX_BIT: int = 1;
 const VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT: int = 2;
 const VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT: int = 4;
@@ -1446,6 +1481,14 @@ const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR: int = 10001
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR: int = 1000348013;
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT: int = 1000328000;
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT: int = 1000328001;
+const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT: int = 1000234000;
+const VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR: int = 1000290000;
+const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR: int = 1000347000;
+const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR: int = 1000347001;
+const VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR: int = 1000150015;
+const VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR: int = 1000150016;
+const VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_INTERFACE_CREATE_INFO_KHR: int = 1000150018;
+const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR: int = 1000481000;
 const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR: int = 1000269000;
 const VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR: int = 1000269001;
 const VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR: int = 1000269002;
@@ -3995,6 +4038,38 @@ extern struct VkPhysicalDeviceRayQueryFeaturesKHR {
     rayQuery: uint32,
 };
 
+// `VkPhysicalDeviceRayTracingPipelineFeaturesKHR` (40 bytes).
+extern struct VkPhysicalDeviceRayTracingPipelineFeaturesKHR {
+    sType: int32,
+    pNext: int,
+    rayTracingPipeline: uint32,
+    rayTracingPipelineShaderGroupHandleCaptureReplay: uint32,
+    rayTracingPipelineShaderGroupHandleCaptureReplayMixed: uint32,
+    rayTracingPipelineTraceRaysIndirect: uint32,
+    rayTraversalPrimitiveCulling: uint32,
+};
+
+// `VkPhysicalDeviceRayTracingPipelinePropertiesKHR` (48 bytes).
+extern struct VkPhysicalDeviceRayTracingPipelinePropertiesKHR {
+    sType: int32,
+    pNext: int,
+    shaderGroupHandleSize: uint32,
+    maxRayRecursionDepth: uint32,
+    maxShaderGroupStride: uint32,
+    shaderGroupBaseAlignment: uint32,
+    shaderGroupHandleCaptureReplaySize: uint32,
+    maxRayDispatchInvocationCount: uint32,
+    shaderGroupHandleAlignment: uint32,
+    maxRayHitAttributeSize: uint32,
+};
+
+// `VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR` (24 bytes).
+extern struct VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR {
+    sType: int32,
+    pNext: int,
+    rayTracingPositionFetch: uint32,
+};
+
 // `VkPhysicalDeviceSamplerFilterMinmaxProperties` (24 bytes).
 extern struct VkPhysicalDeviceSamplerFilterMinmaxProperties {
     sType: int32,
@@ -4052,6 +4127,14 @@ extern struct VkPhysicalDeviceShaderFloat16Int8Features {
     pNext: int,
     shaderFloat16: uint32,
     shaderInt8: uint32,
+};
+
+// `VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT` (24 bytes).
+extern struct VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT {
+    sType: int32,
+    pNext: int,
+    shaderImageInt64Atomics: uint32,
+    sparseImageInt64Atomics: uint32,
 };
 
 // `VkPhysicalDeviceShaderIntegerDotProductFeatures` (24 bytes).
@@ -4554,6 +4637,14 @@ extern struct VkPipelineLayoutCreateInfo {
     pPushConstantRanges: int,
 };
 
+// `VkPipelineLibraryCreateInfoKHR` (32 bytes).
+extern struct VkPipelineLibraryCreateInfoKHR {
+    sType: int32,
+    pNext: int,
+    libraryCount: uint32,
+    pLibraries: int,
+};
+
 // `VkPipelineRenderingCreateInfo` (40 bytes).
 extern struct VkPipelineRenderingCreateInfo {
     sType: int32,
@@ -4628,6 +4719,44 @@ extern struct VkQueueFamilyProperties2 {
     sType: int32,
     pNext: int,
     queueFamilyProperties: VkQueueFamilyProperties,
+};
+
+// `VkRayTracingShaderGroupCreateInfoKHR` (48 bytes).
+extern struct VkRayTracingShaderGroupCreateInfoKHR {
+    sType: int32,
+    pNext: int,
+    type_: int32,
+    generalShader: uint32,
+    closestHitShader: uint32,
+    anyHitShader: uint32,
+    intersectionShader: uint32,
+    pShaderGroupCaptureReplayHandle: int,
+};
+
+// `VkRayTracingPipelineInterfaceCreateInfoKHR` (24 bytes).
+extern struct VkRayTracingPipelineInterfaceCreateInfoKHR {
+    sType: int32,
+    pNext: int,
+    maxPipelineRayPayloadSize: uint32,
+    maxPipelineRayHitAttributeSize: uint32,
+};
+
+// `VkRayTracingPipelineCreateInfoKHR` (104 bytes).
+extern struct VkRayTracingPipelineCreateInfoKHR {
+    sType: int32,
+    pNext: int,
+    flags: uint32,
+    stageCount: uint32,
+    pStages: readonly Vec<VkPipelineShaderStageCreateInfo>,
+    groupCount: uint32,
+    pGroups: readonly Vec<VkRayTracingShaderGroupCreateInfoKHR>,
+    maxPipelineRayRecursionDepth: uint32,
+    pLibraryInfo: readonly Vec<VkPipelineLibraryCreateInfoKHR>,
+    pLibraryInterface: readonly Vec<VkRayTracingPipelineInterfaceCreateInfoKHR>,
+    pDynamicState: readonly Vec<VkPipelineDynamicStateCreateInfo>,
+    layout: uint64,
+    basePipelineHandle: uint64,
+    basePipelineIndex: int32,
 };
 
 // `VkRenderPassAttachmentBeginInfo` (32 bytes).
@@ -4932,6 +5061,13 @@ extern struct VkSparseImageMemoryRequirements2 {
     memoryRequirements: VkSparseImageMemoryRequirements,
 };
 
+// `VkStridedDeviceAddressRegionKHR` (24 bytes).
+extern struct VkStridedDeviceAddressRegionKHR {
+    deviceAddress: uint64,
+    stride: uint64,
+    size: uint64,
+};
+
 // `VkSubmitInfo` (72 bytes).
 extern struct VkSubmitInfo {
     sType: int32,
@@ -5039,6 +5175,13 @@ extern struct VkTimelineSemaphoreSubmitInfo {
     pWaitSemaphoreValues: int,
     signalSemaphoreValueCount: uint32,
     pSignalSemaphoreValues: int,
+};
+
+// `VkTraceRaysIndirectCommandKHR` (12 bytes).
+extern struct VkTraceRaysIndirectCommandKHR {
+    width: uint32,
+    height: uint32,
+    depth: uint32,
 };
 
 // `VkWriteDescriptorSet` (64 bytes).
@@ -5408,6 +5551,14 @@ type PFN_vkCmdDrawMeshTasksEXT = extern fn(int commandBuffer, uint32 groupCountX
 type PFN_vkCmdDrawMeshTasksIndirectEXT = extern fn(int commandBuffer, int buffer, uint64 offset, uint32 drawCount, uint32 stride);
 type PFN_vkCmdDrawMeshTasksIndirectCountEXT = extern fn(int commandBuffer, int buffer, uint64 offset, int countBuffer, uint64 countBufferOffset, uint32 maxDrawCount, uint32 stride);
 
+type PFN_vkCmdTraceRaysKHR = extern fn(int commandBuffer, readonly VkStridedDeviceAddressRegionKHR pRaygenShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pMissShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pHitShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pCallableShaderBindingTable, uint32 width, uint32 height, uint32 depth);
+type PFN_vkCreateRayTracingPipelinesKHR = extern fn(int device, int deferredOperation, int pipelineCache, uint32 createInfoCount, readonly Vec<VkRayTracingPipelineCreateInfoKHR> pCreateInfos, int pAllocator, Vec<uint64> pPipelines) -> int32;
+type PFN_vkGetRayTracingShaderGroupHandlesKHR = extern fn(int device, int pipeline, uint32 firstGroup, uint32 groupCount, uint64 dataSize, Bytes pData) -> int32;
+type PFN_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR = extern fn(int device, int pipeline, uint32 firstGroup, uint32 groupCount, uint64 dataSize, Bytes pData) -> int32;
+type PFN_vkCmdTraceRaysIndirectKHR = extern fn(int commandBuffer, readonly VkStridedDeviceAddressRegionKHR pRaygenShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pMissShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pHitShaderBindingTable, readonly VkStridedDeviceAddressRegionKHR pCallableShaderBindingTable, uint64 indirectDeviceAddress);
+type PFN_vkGetRayTracingShaderGroupStackSizeKHR = extern fn(int device, int pipeline, uint32 group, int32 groupShader) -> uint64;
+type PFN_vkCmdSetRayTracingPipelineStackSizeKHR = extern fn(int commandBuffer, uint32 pipelineStackSize);
+
 type PFN_vkGetPipelineExecutablePropertiesKHR = extern fn(int device, readonly VkPipelineInfoKHR pPipelineInfo, Vec<uint32> pExecutableCount, int pProperties) -> int32;
 type PFN_vkGetPipelineExecutableStatisticsKHR = extern fn(int device, readonly VkPipelineExecutableInfoKHR pExecutableInfo, Vec<uint32> pStatisticCount, int pStatistics) -> int32;
 type PFN_vkGetPipelineExecutableInternalRepresentationsKHR = extern fn(int device, readonly VkPipelineExecutableInfoKHR pExecutableInfo, Vec<uint32> pInternalRepresentationCount, int pInternalRepresentations) -> int32;
@@ -5686,6 +5837,64 @@ impl MeshShaderEXT {
             p_vkCmdDrawMeshTasksEXT as PFN_vkCmdDrawMeshTasksEXT,
             p_vkCmdDrawMeshTasksIndirectEXT as PFN_vkCmdDrawMeshTasksIndirectEXT,
             p_vkCmdDrawMeshTasksIndirectCountEXT as PFN_vkCmdDrawMeshTasksIndirectCountEXT,
+        );
+    }
+}
+
+/// `VK_KHR_ray_tracing_pipeline`'s commands, from `RayTracingPipelineKHR::load`. `loaded` is false when the
+/// device did not give every one (the extension is not enabled).
+class RayTracingPipelineKHR {
+    pub loaded: bool,
+    pub vkCmdTraceRaysKHR: PFN_vkCmdTraceRaysKHR,
+    pub vkCreateRayTracingPipelinesKHR: PFN_vkCreateRayTracingPipelinesKHR,
+    pub vkGetRayTracingShaderGroupHandlesKHR: PFN_vkGetRayTracingShaderGroupHandlesKHR,
+    pub vkGetRayTracingCaptureReplayShaderGroupHandlesKHR: PFN_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR,
+    pub vkCmdTraceRaysIndirectKHR: PFN_vkCmdTraceRaysIndirectKHR,
+    pub vkGetRayTracingShaderGroupStackSizeKHR: PFN_vkGetRayTracingShaderGroupStackSizeKHR,
+    pub vkCmdSetRayTracingPipelineStackSizeKHR: PFN_vkCmdSetRayTracingPipelineStackSizeKHR,
+}
+
+impl RayTracingPipelineKHR {
+    /// Loads the commands through `vkGetDeviceProcAddr` of `device`.
+    pub static fn load(int device) -> RayTracingPipelineKHR {
+        let loaded = true;
+        let p_vkCmdTraceRaysKHR = vkGetDeviceProcAddr(device, "vkCmdTraceRaysKHR");
+        if vk_device_proc_addr(device, "vkCmdTraceRaysKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkCreateRayTracingPipelinesKHR = vkGetDeviceProcAddr(device, "vkCreateRayTracingPipelinesKHR");
+        if vk_device_proc_addr(device, "vkCreateRayTracingPipelinesKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkGetRayTracingShaderGroupHandlesKHR = vkGetDeviceProcAddr(device, "vkGetRayTracingShaderGroupHandlesKHR");
+        if vk_device_proc_addr(device, "vkGetRayTracingShaderGroupHandlesKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR = vkGetDeviceProcAddr(device, "vkGetRayTracingCaptureReplayShaderGroupHandlesKHR");
+        if vk_device_proc_addr(device, "vkGetRayTracingCaptureReplayShaderGroupHandlesKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkCmdTraceRaysIndirectKHR = vkGetDeviceProcAddr(device, "vkCmdTraceRaysIndirectKHR");
+        if vk_device_proc_addr(device, "vkCmdTraceRaysIndirectKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkGetRayTracingShaderGroupStackSizeKHR = vkGetDeviceProcAddr(device, "vkGetRayTracingShaderGroupStackSizeKHR");
+        if vk_device_proc_addr(device, "vkGetRayTracingShaderGroupStackSizeKHR") == 0 {
+            loaded = false;
+        }
+        let p_vkCmdSetRayTracingPipelineStackSizeKHR = vkGetDeviceProcAddr(device, "vkCmdSetRayTracingPipelineStackSizeKHR");
+        if vk_device_proc_addr(device, "vkCmdSetRayTracingPipelineStackSizeKHR") == 0 {
+            loaded = false;
+        }
+        return new RayTracingPipelineKHR(
+            loaded,
+            p_vkCmdTraceRaysKHR as PFN_vkCmdTraceRaysKHR,
+            p_vkCreateRayTracingPipelinesKHR as PFN_vkCreateRayTracingPipelinesKHR,
+            p_vkGetRayTracingShaderGroupHandlesKHR as PFN_vkGetRayTracingShaderGroupHandlesKHR,
+            p_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR as PFN_vkGetRayTracingCaptureReplayShaderGroupHandlesKHR,
+            p_vkCmdTraceRaysIndirectKHR as PFN_vkCmdTraceRaysIndirectKHR,
+            p_vkGetRayTracingShaderGroupStackSizeKHR as PFN_vkGetRayTracingShaderGroupStackSizeKHR,
+            p_vkCmdSetRayTracingPipelineStackSizeKHR as PFN_vkCmdSetRayTracingPipelineStackSizeKHR,
         );
     }
 }
@@ -6198,6 +6407,18 @@ extern "vulkan" {
     #[symbol("memcpy")]
     fn vk_memcpy_from_VkPhysicalDeviceRayQueryFeaturesKHR(mut VkPhysicalDeviceRayQueryFeaturesKHR dst, int src, int n) -> int;
     #[symbol("memcpy")]
+    fn vk_memcpy_to_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(int dst, readonly VkPhysicalDeviceRayTracingPipelineFeaturesKHR src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_from_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(mut VkPhysicalDeviceRayTracingPipelineFeaturesKHR dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_to_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(int dst, readonly VkPhysicalDeviceRayTracingPipelinePropertiesKHR src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_from_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(mut VkPhysicalDeviceRayTracingPipelinePropertiesKHR dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_to_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(int dst, readonly VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_from_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(mut VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR dst, int src, int n) -> int;
+    #[symbol("memcpy")]
     fn vk_memcpy_to_VkPhysicalDeviceSamplerFilterMinmaxProperties(int dst, readonly VkPhysicalDeviceSamplerFilterMinmaxProperties src, int n) -> int;
     #[symbol("memcpy")]
     fn vk_memcpy_from_VkPhysicalDeviceSamplerFilterMinmaxProperties(mut VkPhysicalDeviceSamplerFilterMinmaxProperties dst, int src, int n) -> int;
@@ -6229,6 +6450,10 @@ extern "vulkan" {
     fn vk_memcpy_to_VkPhysicalDeviceShaderFloat16Int8Features(int dst, readonly VkPhysicalDeviceShaderFloat16Int8Features src, int n) -> int;
     #[symbol("memcpy")]
     fn vk_memcpy_from_VkPhysicalDeviceShaderFloat16Int8Features(mut VkPhysicalDeviceShaderFloat16Int8Features dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_to_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(int dst, readonly VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_from_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(mut VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT dst, int src, int n) -> int;
     #[symbol("memcpy")]
     fn vk_memcpy_to_VkPhysicalDeviceShaderIntegerDotProductFeatures(int dst, readonly VkPhysicalDeviceShaderIntegerDotProductFeatures src, int n) -> int;
     #[symbol("memcpy")]
@@ -6353,6 +6578,10 @@ extern "vulkan" {
     fn vk_memcpy_to_VkPipelineLayoutCreateInfo(int dst, readonly VkPipelineLayoutCreateInfo src, int n) -> int;
     #[symbol("memcpy")]
     fn vk_memcpy_from_VkPipelineLayoutCreateInfo(mut VkPipelineLayoutCreateInfo dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_to_VkPipelineLibraryCreateInfoKHR(int dst, readonly VkPipelineLibraryCreateInfoKHR src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_memcpy_from_VkPipelineLibraryCreateInfoKHR(mut VkPipelineLibraryCreateInfoKHR dst, int src, int n) -> int;
     #[symbol("memcpy")]
     fn vk_memcpy_to_VkPipelineRenderingCreateInfo(int dst, readonly VkPipelineRenderingCreateInfo src, int n) -> int;
     #[symbol("memcpy")]
@@ -9251,6 +9480,81 @@ fn read_VkPhysicalDeviceRayQueryFeaturesKHR(int p) -> VkPhysicalDeviceRayQueryFe
     return s;
 }
 
+/// Copies `s` into C memory from `a` (40 bytes) and returns its address.
+fn put_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(Arena a, VkPhysicalDeviceRayTracingPipelineFeaturesKHR s) -> int {
+    let p = a.alloc(40, 8);
+    vk_memcpy_to_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(p, s, 40);
+    return p;
+}
+
+/// Copies `xs` into C memory from `a` as an array and returns its address.
+fn put_VkPhysicalDeviceRayTracingPipelineFeaturesKHR_array(Arena a, Vec<VkPhysicalDeviceRayTracingPipelineFeaturesKHR> xs) -> int {
+    let p = a.alloc(40 * xs.len() + 1, 8);
+    let i = 0;
+    for x in xs {
+        vk_memcpy_to_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(p + i * 40, x, 40);
+        i = i + 1;
+    }
+    return p;
+}
+
+/// The `VkPhysicalDeviceRayTracingPipelineFeaturesKHR` at address `p`.
+fn read_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(int p) -> VkPhysicalDeviceRayTracingPipelineFeaturesKHR {
+    let s: VkPhysicalDeviceRayTracingPipelineFeaturesKHR = { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, pNext: 0, rayTracingPipeline: 0, rayTracingPipelineShaderGroupHandleCaptureReplay: 0, rayTracingPipelineShaderGroupHandleCaptureReplayMixed: 0, rayTracingPipelineTraceRaysIndirect: 0, rayTraversalPrimitiveCulling: 0 };
+    vk_memcpy_from_VkPhysicalDeviceRayTracingPipelineFeaturesKHR(mut s, p, 40);
+    return s;
+}
+
+/// Copies `s` into C memory from `a` (48 bytes) and returns its address.
+fn put_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(Arena a, VkPhysicalDeviceRayTracingPipelinePropertiesKHR s) -> int {
+    let p = a.alloc(48, 8);
+    vk_memcpy_to_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(p, s, 48);
+    return p;
+}
+
+/// Copies `xs` into C memory from `a` as an array and returns its address.
+fn put_VkPhysicalDeviceRayTracingPipelinePropertiesKHR_array(Arena a, Vec<VkPhysicalDeviceRayTracingPipelinePropertiesKHR> xs) -> int {
+    let p = a.alloc(48 * xs.len() + 1, 8);
+    let i = 0;
+    for x in xs {
+        vk_memcpy_to_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(p + i * 48, x, 48);
+        i = i + 1;
+    }
+    return p;
+}
+
+/// The `VkPhysicalDeviceRayTracingPipelinePropertiesKHR` at address `p`.
+fn read_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(int p) -> VkPhysicalDeviceRayTracingPipelinePropertiesKHR {
+    let s: VkPhysicalDeviceRayTracingPipelinePropertiesKHR = { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR, pNext: 0, shaderGroupHandleSize: 0, maxRayRecursionDepth: 0, maxShaderGroupStride: 0, shaderGroupBaseAlignment: 0, shaderGroupHandleCaptureReplaySize: 0, maxRayDispatchInvocationCount: 0, shaderGroupHandleAlignment: 0, maxRayHitAttributeSize: 0 };
+    vk_memcpy_from_VkPhysicalDeviceRayTracingPipelinePropertiesKHR(mut s, p, 48);
+    return s;
+}
+
+/// Copies `s` into C memory from `a` (24 bytes) and returns its address.
+fn put_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(Arena a, VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR s) -> int {
+    let p = a.alloc(24, 8);
+    vk_memcpy_to_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(p, s, 24);
+    return p;
+}
+
+/// Copies `xs` into C memory from `a` as an array and returns its address.
+fn put_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR_array(Arena a, Vec<VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR> xs) -> int {
+    let p = a.alloc(24 * xs.len() + 1, 8);
+    let i = 0;
+    for x in xs {
+        vk_memcpy_to_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(p + i * 24, x, 24);
+        i = i + 1;
+    }
+    return p;
+}
+
+/// The `VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR` at address `p`.
+fn read_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(int p) -> VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR {
+    let s: VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR = { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR, pNext: 0, rayTracingPositionFetch: 0 };
+    vk_memcpy_from_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR(mut s, p, 24);
+    return s;
+}
+
 /// Copies `s` into C memory from `a` (24 bytes) and returns its address.
 fn put_VkPhysicalDeviceSamplerFilterMinmaxProperties(Arena a, VkPhysicalDeviceSamplerFilterMinmaxProperties s) -> int {
     let p = a.alloc(24, 8);
@@ -9448,6 +9752,31 @@ fn put_VkPhysicalDeviceShaderFloat16Int8Features_array(Arena a, Vec<VkPhysicalDe
 fn read_VkPhysicalDeviceShaderFloat16Int8Features(int p) -> VkPhysicalDeviceShaderFloat16Int8Features {
     let s: VkPhysicalDeviceShaderFloat16Int8Features = { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, pNext: 0, shaderFloat16: 0, shaderInt8: 0 };
     vk_memcpy_from_VkPhysicalDeviceShaderFloat16Int8Features(mut s, p, 24);
+    return s;
+}
+
+/// Copies `s` into C memory from `a` (24 bytes) and returns its address.
+fn put_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(Arena a, VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT s) -> int {
+    let p = a.alloc(24, 8);
+    vk_memcpy_to_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(p, s, 24);
+    return p;
+}
+
+/// Copies `xs` into C memory from `a` as an array and returns its address.
+fn put_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT_array(Arena a, Vec<VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT> xs) -> int {
+    let p = a.alloc(24 * xs.len() + 1, 8);
+    let i = 0;
+    for x in xs {
+        vk_memcpy_to_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(p + i * 24, x, 24);
+        i = i + 1;
+    }
+    return p;
+}
+
+/// The `VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT` at address `p`.
+fn read_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(int p) -> VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT {
+    let s: VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT = { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT, pNext: 0, shaderImageInt64Atomics: 0, sparseImageInt64Atomics: 0 };
+    vk_memcpy_from_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT(mut s, p, 24);
     return s;
 }
 
@@ -10223,6 +10552,31 @@ fn put_VkPipelineLayoutCreateInfo_array(Arena a, Vec<VkPipelineLayoutCreateInfo>
 fn read_VkPipelineLayoutCreateInfo(int p) -> VkPipelineLayoutCreateInfo {
     let s: VkPipelineLayoutCreateInfo = { sType: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, pNext: 0, flags: 0, setLayoutCount: 0, pSetLayouts: 0, pushConstantRangeCount: 0, pPushConstantRanges: 0 };
     vk_memcpy_from_VkPipelineLayoutCreateInfo(mut s, p, 48);
+    return s;
+}
+
+/// Copies `s` into C memory from `a` (32 bytes) and returns its address.
+fn put_VkPipelineLibraryCreateInfoKHR(Arena a, VkPipelineLibraryCreateInfoKHR s) -> int {
+    let p = a.alloc(32, 8);
+    vk_memcpy_to_VkPipelineLibraryCreateInfoKHR(p, s, 32);
+    return p;
+}
+
+/// Copies `xs` into C memory from `a` as an array and returns its address.
+fn put_VkPipelineLibraryCreateInfoKHR_array(Arena a, Vec<VkPipelineLibraryCreateInfoKHR> xs) -> int {
+    let p = a.alloc(32 * xs.len() + 1, 8);
+    let i = 0;
+    for x in xs {
+        vk_memcpy_to_VkPipelineLibraryCreateInfoKHR(p + i * 32, x, 32);
+        i = i + 1;
+    }
+    return p;
+}
+
+/// The `VkPipelineLibraryCreateInfoKHR` at address `p`.
+fn read_VkPipelineLibraryCreateInfoKHR(int p) -> VkPipelineLibraryCreateInfoKHR {
+    let s: VkPipelineLibraryCreateInfoKHR = { sType: VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, pNext: 0, libraryCount: 0, pLibraries: 0 };
+    vk_memcpy_from_VkPipelineLibraryCreateInfoKHR(mut s, p, 32);
     return s;
 }
 
@@ -12055,6 +12409,21 @@ fn new_VkPhysicalDeviceRayQueryFeaturesKHR() -> VkPhysicalDeviceRayQueryFeatures
     return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, pNext: 0, rayQuery: 0 };
 }
 
+/// A `VkPhysicalDeviceRayTracingPipelineFeaturesKHR` with every field zero, `sType` set.
+fn new_VkPhysicalDeviceRayTracingPipelineFeaturesKHR() -> VkPhysicalDeviceRayTracingPipelineFeaturesKHR {
+    return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, pNext: 0, rayTracingPipeline: 0, rayTracingPipelineShaderGroupHandleCaptureReplay: 0, rayTracingPipelineShaderGroupHandleCaptureReplayMixed: 0, rayTracingPipelineTraceRaysIndirect: 0, rayTraversalPrimitiveCulling: 0 };
+}
+
+/// A `VkPhysicalDeviceRayTracingPipelinePropertiesKHR` with every field zero, `sType` set.
+fn new_VkPhysicalDeviceRayTracingPipelinePropertiesKHR() -> VkPhysicalDeviceRayTracingPipelinePropertiesKHR {
+    return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR, pNext: 0, shaderGroupHandleSize: 0, maxRayRecursionDepth: 0, maxShaderGroupStride: 0, shaderGroupBaseAlignment: 0, shaderGroupHandleCaptureReplaySize: 0, maxRayDispatchInvocationCount: 0, shaderGroupHandleAlignment: 0, maxRayHitAttributeSize: 0 };
+}
+
+/// A `VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR` with every field zero, `sType` set.
+fn new_VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR() -> VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR {
+    return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR, pNext: 0, rayTracingPositionFetch: 0 };
+}
+
 /// A `VkPhysicalDeviceSamplerFilterMinmaxProperties` with every field zero, `sType` set.
 fn new_VkPhysicalDeviceSamplerFilterMinmaxProperties() -> VkPhysicalDeviceSamplerFilterMinmaxProperties {
     return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_FILTER_MINMAX_PROPERTIES, pNext: 0, filterMinmaxSingleComponentFormats: 0, filterMinmaxImageComponentMapping: 0 };
@@ -12093,6 +12462,11 @@ fn new_VkPhysicalDeviceShaderDrawParametersFeatures() -> VkPhysicalDeviceShaderD
 /// A `VkPhysicalDeviceShaderFloat16Int8Features` with every field zero, `sType` set.
 fn new_VkPhysicalDeviceShaderFloat16Int8Features() -> VkPhysicalDeviceShaderFloat16Int8Features {
     return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, pNext: 0, shaderFloat16: 0, shaderInt8: 0 };
+}
+
+/// A `VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT` with every field zero, `sType` set.
+fn new_VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT() -> VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT {
+    return { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT, pNext: 0, shaderImageInt64Atomics: 0, sparseImageInt64Atomics: 0 };
 }
 
 /// A `VkPhysicalDeviceShaderIntegerDotProductFeatures` with every field zero, `sType` set.
@@ -12275,6 +12649,11 @@ fn new_VkPipelineLayoutCreateInfo() -> VkPipelineLayoutCreateInfo {
     return { sType: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, pNext: 0, flags: 0, setLayoutCount: 0, pSetLayouts: 0, pushConstantRangeCount: 0, pPushConstantRanges: 0 };
 }
 
+/// A `VkPipelineLibraryCreateInfoKHR` with every field zero, `sType` set.
+fn new_VkPipelineLibraryCreateInfoKHR() -> VkPipelineLibraryCreateInfoKHR {
+    return { sType: VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, pNext: 0, libraryCount: 0, pLibraries: 0 };
+}
+
 /// A `VkPipelineRenderingCreateInfo` with every field zero, `sType` set.
 fn new_VkPipelineRenderingCreateInfo() -> VkPipelineRenderingCreateInfo {
     return { sType: VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, pNext: 0, viewMask: 0, colorAttachmentCount: 0, pColorAttachmentFormats: 0, depthAttachmentFormat: 0, stencilAttachmentFormat: 0 };
@@ -12318,6 +12697,21 @@ fn new_VkQueueFamilyProperties() -> VkQueueFamilyProperties {
 /// A `VkQueueFamilyProperties2` with every field zero, `sType` set.
 fn new_VkQueueFamilyProperties2() -> VkQueueFamilyProperties2 {
     return { sType: VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2, pNext: 0, queueFamilyProperties: { queueFlags: 0, queueCount: 0, timestampValidBits: 0, minImageTransferGranularity: { width: 0, height: 0, depth: 0 } } };
+}
+
+/// A `VkRayTracingShaderGroupCreateInfoKHR` with every field zero, `sType` set.
+fn new_VkRayTracingShaderGroupCreateInfoKHR() -> VkRayTracingShaderGroupCreateInfoKHR {
+    return { sType: VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR, pNext: 0, type_: 0, generalShader: 0, closestHitShader: 0, anyHitShader: 0, intersectionShader: 0, pShaderGroupCaptureReplayHandle: 0 };
+}
+
+/// A `VkRayTracingPipelineInterfaceCreateInfoKHR` with every field zero, `sType` set.
+fn new_VkRayTracingPipelineInterfaceCreateInfoKHR() -> VkRayTracingPipelineInterfaceCreateInfoKHR {
+    return { sType: VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_INTERFACE_CREATE_INFO_KHR, pNext: 0, maxPipelineRayPayloadSize: 0, maxPipelineRayHitAttributeSize: 0 };
+}
+
+/// A `VkRayTracingPipelineCreateInfoKHR` with every field zero, `sType` set.
+fn new_VkRayTracingPipelineCreateInfoKHR() -> VkRayTracingPipelineCreateInfoKHR {
+    return { sType: VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR, pNext: 0, flags: 0, stageCount: 0, pStages: [], groupCount: 0, pGroups: [], maxPipelineRayRecursionDepth: 0, pLibraryInfo: [], pLibraryInterface: [], pDynamicState: [], layout: 0, basePipelineHandle: 0, basePipelineIndex: 0 };
 }
 
 /// A `VkRenderPassAttachmentBeginInfo` with every field zero, `sType` set.
@@ -12460,6 +12854,11 @@ fn new_VkSparseImageMemoryRequirements2() -> VkSparseImageMemoryRequirements2 {
     return { sType: VK_STRUCTURE_TYPE_SPARSE_IMAGE_MEMORY_REQUIREMENTS_2, pNext: 0, memoryRequirements: { formatProperties: { aspectMask: 0, imageGranularity: { width: 0, height: 0, depth: 0 }, flags: 0 }, imageMipTailFirstLod: 0, imageMipTailSize: 0, imageMipTailOffset: 0, imageMipTailStride: 0 } };
 }
 
+/// A `VkStridedDeviceAddressRegionKHR` with every field zero.
+fn new_VkStridedDeviceAddressRegionKHR() -> VkStridedDeviceAddressRegionKHR {
+    return { deviceAddress: 0, stride: 0, size: 0 };
+}
+
 /// A `VkSubmitInfo` with every field zero, `sType` set.
 fn new_VkSubmitInfo() -> VkSubmitInfo {
     return { sType: VK_STRUCTURE_TYPE_SUBMIT_INFO, pNext: 0, waitSemaphoreCount: 0, pWaitSemaphores: [], pWaitDstStageMask: [], commandBufferCount: 0, pCommandBuffers: [], signalSemaphoreCount: 0, pSignalSemaphores: [] };
@@ -12508,6 +12907,11 @@ fn new_VkSwapchainCreateInfoKHR() -> VkSwapchainCreateInfoKHR {
 /// A `VkTimelineSemaphoreSubmitInfo` with every field zero, `sType` set.
 fn new_VkTimelineSemaphoreSubmitInfo() -> VkTimelineSemaphoreSubmitInfo {
     return { sType: VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, pNext: 0, waitSemaphoreValueCount: 0, pWaitSemaphoreValues: 0, signalSemaphoreValueCount: 0, pSignalSemaphoreValues: 0 };
+}
+
+/// A `VkTraceRaysIndirectCommandKHR` with every field zero.
+fn new_VkTraceRaysIndirectCommandKHR() -> VkTraceRaysIndirectCommandKHR {
+    return { width: 0, height: 0, depth: 0 };
 }
 
 /// A `VkWriteDescriptorSet` with every field zero, `sType` set.
