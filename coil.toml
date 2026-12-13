@@ -1,12 +1,23 @@
 [package]
 name = "vk"
-version = "0.1.0"
+version = "0.2.0"
 
 [module]
 roots = ["./src"]
 
+[permissions]
+# env: the examples read CI and COIL_VK_BUF_WIDTH / HEIGHT.
+env = true
+
 [ffi]
-search_paths = ["./native"]
+# The Vulkan loader and SDL3 are system libraries: coil loads them itself
+# (`extern "vulkan"`, `extern "SDL3"`). A project using vk also passes
+# `--dload-trusted vulkan` / `--dload-trusted SDL3` or pins them
+# (docs/consume.md).
+allow = ["vulkan", "SDL3"]
 
 [dependencies]
-sdl = { git = "https://github.com/ardax-corp/coil-sdl.git" }
+# There is no global stdlib: pin a commit in your own project.
+stdlib = { git = "https://github.com/ardax-corp/coil-stdlib.git", version = "latest" }
+# sdl3:: bindings for vk::present.
+sdl = { git = "https://github.com/ardax-corp/coil-sdl.git", version = "latest" }
