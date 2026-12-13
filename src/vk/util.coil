@@ -1,0 +1,331 @@
+// vk::util — the small things every Vulkan program writes: result checks,
+// the count-then-fill enumerations as Vecs, versions, names in fixed char
+// arrays, clear values, memory type search and the debug messenger's
+// callback address.
+
+use prelude::ffi::{f32_bits};
+use string::{format};
+use vk::sys::{VkClearColorValue, VkClearValue, VkExtensionProperties, VkLayerProperties};
+use vk::sys::{VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkQueueFamilyProperties};
+use vk::sys::{VkSurfaceFormatKHR, VkSurfaceCapabilitiesKHR, VkMemoryType};
+use vk::sys::{VkPhysicalDeviceMemoryProperties_memoryTypes};
+use vk::sys::{new_VkExtensionProperties, new_VkLayerProperties, new_VkQueueFamilyProperties};
+use vk::sys::{new_VkPhysicalDeviceMemoryProperties, new_VkPhysicalDeviceProperties};
+use vk::sys::{new_VkSurfaceFormatKHR, new_VkSurfaceCapabilitiesKHR};
+use vk::sys::{vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices_count};
+use vk::sys::{vkGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties_count};
+use vk::sys::{vkEnumerateInstanceExtensionProperties, vkEnumerateInstanceExtensionProperties_count};
+use vk::sys::{vkEnumerateDeviceExtensionProperties, vkEnumerateDeviceExtensionProperties_count};
+use vk::sys::{vkEnumerateInstanceLayerProperties, vkEnumerateInstanceLayerProperties_count};
+use vk::sys::{vkGetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceProperties};
+use vk::sys::{vkGetSwapchainImagesKHR, vkGetSwapchainImagesKHR_count};
+use vk::sys::{vkGetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR_count};
+use vk::sys::{vkGetPhysicalDeviceSurfacePresentModesKHR, vkGetPhysicalDeviceSurfacePresentModesKHR_count};
+use vk::sys::{vkGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceSupportKHR};
+use vk::sys::{vkEnumerateInstanceVersion};
+use vk::sys::{VK_SUCCESS, VK_INCOMPLETE};
+
+// The C address of `cb` for `VkDebugUtilsMessengerCreateInfoEXT`'s
+// `pfnUserCallback`: call it as `debug_callback_address(on_message, 0, 0)`
+// (it is `memcpy(cb, NULL, 0)`, which returns `cb`). `cb` must name a
+// top-level function, as C keeps the address. It gets the severity, the
+// type bits, the address of a `VkDebugUtilsMessengerCallbackDataEXT`
+// (`read_VkDebugUtilsMessengerCallbackDataEXT`, then
+// `vk::mem::read_c_string` of its `pMessage`) and the user data, and
+// returns 0 (`VK_FALSE`).
+extern "vulkan" {
+    #[symbol("memcpy")]
+    fn debug_callback_address(fn(int severity, int types, int data, int user) -> int cb, int src, int n) -> int;
+}
+
+/// A Vulkan call that did not return `VK_SUCCESS`: its `VkResult` and what
+/// was called.
+class VkError {
+    pub code: int,
+    pub call: string,
+}
+
+impl VkError {
+    pub fn message() -> string {
+        return format("%s: %s", self.call, result_name(self.code));
+    }
+}
+
+/// `Ok` for `VK_SUCCESS`, otherwise a `VkError` naming `call`.
+fn check(int code, string call) -> Result<(), VkError> {
+    if code == VK_SUCCESS {
+        return Result::Ok(());
+    }
+    return Result::Err(new VkError(code, call));
+}
+
+/// As `check`, also taking `VK_INCOMPLETE` and the other positive
+/// (non-error) codes.
+fn check_ok(int code, string call) -> Result<(), VkError> {
+    if code >= 0 {
+        return Result::Ok(());
+    }
+    return Result::Err(new VkError(code, call));
+}
+
+/// The name of a `VkResult` (`VK_ERROR_DEVICE_LOST`).
+fn result_name(int code) -> string {
+    return match code {
+        0 => "VK_SUCCESS",
+        1 => "VK_NOT_READY",
+        2 => "VK_TIMEOUT",
+        3 => "VK_EVENT_SET",
+        4 => "VK_EVENT_RESET",
+        5 => "VK_INCOMPLETE",
+        -1 => "VK_ERROR_OUT_OF_HOST_MEMORY",
+        -2 => "VK_ERROR_OUT_OF_DEVICE_MEMORY",
+        -3 => "VK_ERROR_INITIALIZATION_FAILED",
+        -4 => "VK_ERROR_DEVICE_LOST",
+        -5 => "VK_ERROR_MEMORY_MAP_FAILED",
+        -6 => "VK_ERROR_LAYER_NOT_PRESENT",
+        -7 => "VK_ERROR_EXTENSION_NOT_PRESENT",
+        -8 => "VK_ERROR_FEATURE_NOT_PRESENT",
+        -9 => "VK_ERROR_INCOMPATIBLE_DRIVER",
+        -10 => "VK_ERROR_TOO_MANY_OBJECTS",
+        -11 => "VK_ERROR_FORMAT_NOT_SUPPORTED",
+        -12 => "VK_ERROR_FRAGMENTED_POOL",
+        -13 => "VK_ERROR_UNKNOWN",
+        -1000069000 => "VK_ERROR_OUT_OF_POOL_MEMORY",
+        -1000072003 => "VK_ERROR_INVALID_EXTERNAL_HANDLE",
+        -1000161000 => "VK_ERROR_FRAGMENTATION",
+        -1000257000 => "VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS",
+        1000297000 => "VK_PIPELINE_COMPILE_REQUIRED",
+        -1000000000 => "VK_ERROR_SURFACE_LOST_KHR",
+        -1000000001 => "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR",
+        1000001003 => "VK_SUBOPTIMAL_KHR",
+        -1000001004 => "VK_ERROR_OUT_OF_DATE_KHR",
+        -1000011001 => "VK_ERROR_VALIDATION_FAILED_EXT",
+        default => format("VkResult %i", code),
+    };
+}
+
+/// `VK_MAKE_API_VERSION(0, major, minor, patch)`.
+fn api_version(int major, int minor, int patch) -> int {
+    return (major << 22) | (minor << 12) | patch;
+}
+
+fn version_major(int v) -> int {
+    return (v >> 22) & 127;
+}
+
+fn version_minor(int v) -> int {
+    return (v >> 12) & 1023;
+}
+
+fn version_patch(int v) -> int {
+    return v & 4095;
+}
+
+/// The instance-level API version the loader supports.
+fn instance_version() -> int {
+    let v: Vec<int> = [0];
+    if vkEnumerateInstanceVersion(v) != VK_SUCCESS {
+        return api_version(1, 0, 0);
+    }
+    return v[0];
+}
+
+/// The C string in a fixed `char[256]` field (`deviceName`,
+/// `extensionName`, …), up to its NUL.
+fn c_chars([int; 256] chars) -> string {
+    let b: Vec<byte> = [];
+    for c in chars {
+        if c == 0 {
+            break;
+        }
+        b.push(c as byte);
+    }
+    return match string::from_bytes(b) {
+        Result::Ok(s) => s,
+        Result::Err(_) => "",
+    };
+}
+
+fn zeros(int n) -> Vec<int> {
+    let v: Vec<int> = [];
+    for i in 0..n {
+        v.push(0);
+    }
+    return v;
+}
+
+/// Every physical device of `instance`.
+fn physical_devices(int instance) -> Result<Vec<int>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkEnumeratePhysicalDevices_count(instance, n, 0), "vkEnumeratePhysicalDevices")?;
+    let out = zeros(n[0]);
+    check_ok(vkEnumeratePhysicalDevices(instance, n, out), "vkEnumeratePhysicalDevices")?;
+    return Result::Ok(out);
+}
+
+/// The queue families of `pd`, by index.
+fn queue_families(int pd) -> Vec<VkQueueFamilyProperties> {
+    let n: Vec<int> = [0];
+    vkGetPhysicalDeviceQueueFamilyProperties_count(pd, n, 0);
+    let out: Vec<VkQueueFamilyProperties> = [];
+    for i in 0..n[0] {
+        out.push(new_VkQueueFamilyProperties());
+    }
+    vkGetPhysicalDeviceQueueFamilyProperties(pd, n, out);
+    return out;
+}
+
+/// The first queue family of `pd` whose flags hold all of `flags`, or -1.
+fn find_queue_family(int pd, int flags) -> int {
+    let i = 0;
+    for q in queue_families(pd) {
+        if q.queueFlags & flags == flags && q.queueCount > 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// `pd`'s properties (name, limits, API version).
+fn device_properties(int pd) -> VkPhysicalDeviceProperties {
+    let p = new_VkPhysicalDeviceProperties();
+    vkGetPhysicalDeviceProperties(pd, mut p);
+    return p;
+}
+
+/// `pd`'s name.
+fn device_name(int pd) -> string {
+    return c_chars(device_properties(pd).deviceName);
+}
+
+fn extension_names(Vec<VkExtensionProperties> props) -> Vec<string> {
+    let out: Vec<string> = [];
+    for p in props {
+        out.push(c_chars(p.extensionName));
+    }
+    return out;
+}
+
+/// The names of the instance extensions the loader and its layers offer.
+fn instance_extensions() -> Result<Vec<string>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkEnumerateInstanceExtensionProperties_count(0, n, 0), "vkEnumerateInstanceExtensionProperties")?;
+    let out: Vec<VkExtensionProperties> = [];
+    for i in 0..n[0] {
+        out.push(new_VkExtensionProperties());
+    }
+    check_ok(vkEnumerateInstanceExtensionProperties(0, n, out), "vkEnumerateInstanceExtensionProperties")?;
+    return Result::Ok(extension_names(out));
+}
+
+/// The names of `pd`'s device extensions.
+fn device_extensions(int pd) -> Result<Vec<string>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkEnumerateDeviceExtensionProperties_count(pd, 0, n, 0), "vkEnumerateDeviceExtensionProperties")?;
+    let out: Vec<VkExtensionProperties> = [];
+    for i in 0..n[0] {
+        out.push(new_VkExtensionProperties());
+    }
+    check_ok(vkEnumerateDeviceExtensionProperties(pd, 0, n, out), "vkEnumerateDeviceExtensionProperties")?;
+    return Result::Ok(extension_names(out));
+}
+
+/// The names of the instance layers installed (`VK_LAYER_KHRONOS_validation`).
+fn instance_layers() -> Result<Vec<string>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkEnumerateInstanceLayerProperties_count(n, 0), "vkEnumerateInstanceLayerProperties")?;
+    let out: Vec<VkLayerProperties> = [];
+    for i in 0..n[0] {
+        out.push(new_VkLayerProperties());
+    }
+    check_ok(vkEnumerateInstanceLayerProperties(n, out), "vkEnumerateInstanceLayerProperties")?;
+    let names: Vec<string> = [];
+    for p in out {
+        names.push(c_chars(p.layerName));
+    }
+    return Result::Ok(names);
+}
+
+/// Whether `names` holds `name`.
+fn has_name(Vec<string> names, string name) -> bool {
+    for n in names {
+        if n == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The index of a memory type of `pd` allowed by `type_bits` (a
+/// `VkMemoryRequirements.memoryTypeBits`) with all of `flags`, or -1.
+fn find_memory_type(int pd, int type_bits, int flags) -> int {
+    let props = new_VkPhysicalDeviceMemoryProperties();
+    vkGetPhysicalDeviceMemoryProperties(pd, mut props);
+    let types = VkPhysicalDeviceMemoryProperties_memoryTypes(props);
+    for i in 0..props.memoryTypeCount {
+        if (type_bits >> i) & 1 == 1 && types[i].propertyFlags & flags == flags {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/// The images of `swapchain`.
+fn swapchain_images(int device, int swapchain) -> Result<Vec<int>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkGetSwapchainImagesKHR_count(device, swapchain, n, 0), "vkGetSwapchainImagesKHR")?;
+    let out = zeros(n[0]);
+    check_ok(vkGetSwapchainImagesKHR(device, swapchain, n, out), "vkGetSwapchainImagesKHR")?;
+    return Result::Ok(out);
+}
+
+/// The formats `pd` can present `surface` in.
+fn surface_formats(int pd, int surface) -> Result<Vec<VkSurfaceFormatKHR>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkGetPhysicalDeviceSurfaceFormatsKHR_count(pd, surface, n, 0), "vkGetPhysicalDeviceSurfaceFormatsKHR")?;
+    let out: Vec<VkSurfaceFormatKHR> = [];
+    for i in 0..n[0] {
+        out.push(new_VkSurfaceFormatKHR());
+    }
+    check_ok(vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, n, out), "vkGetPhysicalDeviceSurfaceFormatsKHR")?;
+    return Result::Ok(out);
+}
+
+/// The present modes `pd` offers for `surface` (`VK_PRESENT_MODE_*`).
+fn present_modes(int pd, int surface) -> Result<Vec<int>, VkError> {
+    let n: Vec<int> = [0];
+    check(vkGetPhysicalDeviceSurfacePresentModesKHR_count(pd, surface, n, 0), "vkGetPhysicalDeviceSurfacePresentModesKHR")?;
+    let out = zeros(n[0]);
+    check_ok(vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surface, n, out), "vkGetPhysicalDeviceSurfacePresentModesKHR")?;
+    return Result::Ok(out);
+}
+
+/// `surface`'s current capabilities on `pd` (extent, image counts).
+fn surface_capabilities(int pd, int surface) -> Result<VkSurfaceCapabilitiesKHR, VkError> {
+    let caps = new_VkSurfaceCapabilitiesKHR();
+    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surface, mut caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?;
+    return Result::Ok(caps);
+}
+
+/// Whether queue family `family` of `pd` can present to `surface`.
+fn can_present(int pd, int family, int surface) -> bool {
+    let ok: Vec<int> = [0];
+    let r = vkGetPhysicalDeviceSurfaceSupportKHR(pd, family, surface, ok);
+    return r == VK_SUCCESS && ok[0] != 0;
+}
+
+/// A float clear color (`VkClearColorValue.float32`).
+fn clear_color(float r, float g, float b, float a) -> VkClearColorValue {
+    return { data: [f32_bits(r), f32_bits(g), f32_bits(b), f32_bits(a)] };
+}
+
+/// A `VkClearValue` holding a float color.
+fn clear_value_color(float r, float g, float b, float a) -> VkClearValue {
+    return { data: clear_color(r, g, b, a).data };
+}
+
+/// A `VkClearValue` holding a depth and stencil value.
+fn clear_value_depth(float depth, int stencil) -> VkClearValue {
+    return { data: [f32_bits(depth), stencil, 0, 0] };
+}

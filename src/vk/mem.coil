@@ -1,0 +1,211 @@
+// vk::mem — C memory for what Vulkan reads through an address instead of a
+// lent pointer: pNext chains, extension out-parameters, mapped memory.
+//
+// An `Arena` hands out zeroed blocks from C's allocator and frees them all
+// when it is dropped (or on `reset`). `vk::sys`'s `put_VkX(arena, s)` copies a
+// struct into one and returns its address; `read_VkX(p)` reads it back.
+//
+// malloc, free and memcpy come from the C library through the Vulkan
+// loader's own dependencies (the loader links libc), as coil-regex does with
+// pcre2: no `extern "c"` and no extra grant.
+
+use ffi::types::{Bytes, ConstBytes};
+use string::{from_bytes};
+
+extern "vulkan" {
+    fn calloc(int count, int size) -> int;
+    fn free(int p);
+    fn strlen(int s) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_to_bytes(Bytes dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_from_bytes(int dst, ConstBytes src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_from_u32s(int dst, readonly Vec<uint32> src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_from_u64s(int dst, readonly Vec<uint64> src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_from_f32s(int dst, Vec<float32> src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_to_u32s(Vec<uint32> dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_to_u64s(Vec<uint64> dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_to_f32s(Vec<float32> dst, int src, int n) -> int;
+    #[symbol("memcpy")]
+    fn vk_mem_from_string(int dst, string src, int n) -> int;
+}
+
+/// Zeroed C blocks, freed together.
+class Arena {
+    blocks: Vec<int>,
+}
+
+impl Arena {
+    pub static fn new() -> Arena {
+        return new Arena([]);
+    }
+
+    /// `size` zeroed bytes, aligned to `align` (at most 16, as malloc's).
+    /// Panics when C's allocator fails.
+    pub fn alloc(int size, int align) -> int {
+        let n = if size < 1 { 1 } else { size };
+        let p = calloc(1, n);
+        if p == 0 {
+            panic("vk::mem::Arena: out of memory");
+        }
+        if align > 16 && p % align != 0 {
+            panic("vk::mem::Arena: alignment above 16");
+        }
+        self.blocks.push(p);
+        return p;
+    }
+
+    /// Copies `words` (each a `uint32`) into the arena; their address.
+    pub fn u32s(Vec<int> words) -> int {
+        let p = self.alloc(words.len() * 4, 4);
+        vk_mem_from_u32s(p, words, words.len() * 4);
+        return p;
+    }
+
+    /// Copies `words` (each a `uint64`: handles, sizes, addresses).
+    pub fn u64s(Vec<int> words) -> int {
+        let p = self.alloc(words.len() * 8, 8);
+        vk_mem_from_u64s(p, words, words.len() * 8);
+        return p;
+    }
+
+    /// Copies `xs` as C `float`s.
+    pub fn f32s(Vec<float32> xs) -> int {
+        let p = self.alloc(xs.len() * 4, 4);
+        vk_mem_from_f32s(p, xs, xs.len() * 4);
+        return p;
+    }
+
+    /// Copies `b`.
+    pub fn bytes(Vec<byte> b) -> int {
+        let p = self.alloc(b.len(), 1);
+        vk_mem_from_bytes(p, b, b.len());
+        return p;
+    }
+
+    /// Copies `s` with its NUL: a `const char *`.
+    pub fn c_string(string s) -> int {
+        let p = self.alloc(s.len() + 1, 1);
+        vk_mem_from_string(p, s, s.len());
+        return p;
+    }
+
+    /// Copies each of `names` and an array of their addresses: a
+    /// `const char *const *`.
+    pub fn c_strings(Vec<string> names) -> int {
+        let ps: Vec<int> = [];
+        for n in names {
+            ps.push(self.c_string(n));
+        }
+        return self.u64s(ps);
+    }
+
+    /// Frees every block.
+    pub fn reset() {
+        for p in self.blocks {
+            free(p);
+        }
+        self.blocks = Vec::new();
+    }
+
+    fn drop() {
+        self.reset();
+    }
+}
+
+/// Copies `n` bytes at address `p` into a new `Vec<byte>`.
+fn read_bytes(int p, int n) -> Vec<byte> {
+    let b: Vec<byte> = [];
+    for i in 0..n {
+        b.push(0 as byte);
+    }
+    if n > 0 {
+        vk_mem_to_bytes(b, p, n);
+    }
+    return b;
+}
+
+/// The NUL-terminated C string at `p` ("" for NULL).
+fn read_c_string(int p) -> string {
+    if p == 0 {
+        return "";
+    }
+    return bytes_to_string(read_bytes(p, strlen(p)));
+}
+
+/// `n` `uint32`s at `p`.
+fn read_u32s(int p, int n) -> Vec<int> {
+    let v: Vec<int> = [];
+    for i in 0..n {
+        v.push(0);
+    }
+    if n > 0 {
+        vk_mem_to_u32s(v, p, n * 4);
+    }
+    return v;
+}
+
+/// `n` `uint64`s at `p`.
+fn read_u64s(int p, int n) -> Vec<int> {
+    let v: Vec<int> = [];
+    for i in 0..n {
+        v.push(0);
+    }
+    if n > 0 {
+        vk_mem_to_u64s(v, p, n * 8);
+    }
+    return v;
+}
+
+/// Writes `b` at address `p` (mapped device memory, say).
+fn write_bytes(int p, Vec<byte> b) {
+    if b.len() > 0 {
+        vk_mem_from_bytes(p, b, b.len());
+    }
+}
+
+/// Writes `xs` as C `float`s at `p`.
+fn write_f32s(int p, Vec<float32> xs) {
+    if xs.len() > 0 {
+        vk_mem_from_f32s(p, xs, xs.len() * 4);
+    }
+}
+
+/// Writes `words` as `uint32`s at `p`.
+fn write_u32s(int p, Vec<int> words) {
+    if words.len() > 0 {
+        vk_mem_from_u32s(p, words, words.len() * 4);
+    }
+}
+
+/// The C string in a fixed `char[N]` field (`[uint8; N]`), up to its NUL.
+fn c_chars(Vec<int> chars) -> string {
+    let b: Vec<byte> = [];
+    for c in chars {
+        if c == 0 {
+            break;
+        }
+        b.push(c as byte);
+    }
+    return bytes_to_string(b);
+}
+
+fn bytes_to_string(Vec<byte> b) -> string {
+    return match from_bytes(b) {
+        Result::Ok(s) => s,
+        Result::Err(_) => "",
+    };
+}
+
+/// Writes `words` as `uint64`s at `p`.
+fn write_u64s(int p, Vec<int> words) {
+    if words.len() > 0 {
+        vk_mem_from_u64s(p, words, words.len() * 8);
+    }
+}
