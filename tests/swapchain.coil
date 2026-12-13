@@ -1,0 +1,107 @@
+// The swapchain and frame loop on a headless surface
+// (VK_EXT_headless_surface): what vk::present does on a window, minus the
+// window system. Skipped when the driver has no headless surfaces.
+
+use tests::assert;
+use vk::gpu::{Gpu, GpuOptions, validation_errors};
+use vk::util::{VkError, check, instance_extensions, has_name};
+use vk::swapchain::{Swapchain, PresentMode};
+use vk::sys::{HeadlessSurfaceEXT, new_VkHeadlessSurfaceCreateInfoEXT};
+use vk::sys::{VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+
+fn ok<T>(Result<T, VkError> r) -> T {
+    return match r {
+        Result::Ok(v) => v,
+        Result::Err(e) => panic e.message(),
+    };
+}
+
+fn headless_surface(int instance) -> Result<int, string> {
+    let table = HeadlessSurfaceEXT::load(instance);
+    if !table.loaded {
+        return Result::Err("no vkCreateHeadlessSurfaceEXT");
+    }
+    let create = table.vkCreateHeadlessSurfaceEXT;
+    let out: Vec<int> = [0];
+    return match check(create(instance, new_VkHeadlessSurfaceCreateInfoEXT(), 0, out), "vkCreateHeadlessSurfaceEXT") {
+        Result::Ok(_) => Result::Ok(out[0]),
+        Result::Err(e) => Result::Err(e.message()),
+    };
+}
+
+fn headless_gpu() -> Option<Gpu> {
+    if !has_name(ok(instance_extensions()), VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME) {
+        return Option::None;
+    }
+    let options = GpuOptions::headless("coil-vulkan swapchain test");
+    options.instance_extensions = [VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME];
+    options.present = true;
+    return Option::Some(ok(Gpu::create_with_surface(options, headless_surface)));
+}
+
+fn pattern(int w, int h) -> Vec<byte> {
+    let px: Vec<byte> = [];
+    for y in 0..h {
+        for x in 0..w {
+            px.push((x * 255 / w) as byte);
+            px.push((y * 255 / h) as byte);
+            px.push(128 as byte);
+            px.push(255 as byte);
+        }
+    }
+    return px;
+}
+
+test("frames present on a headless surface") {
+    let gpu = match headless_gpu() {
+        Option::Some(g) => g,
+        Option::None => {
+            return;
+        },
+    };
+    let before = validation_errors();
+    let sc = ok(Swapchain::create(gpu, 64, 48, PresentMode::Fifo));
+    assert!(sc.width == 64 && sc.height == 48);
+    for i in 0..3 {
+        ok(sc.clear(10, 20, 30, 255));
+        ok(sc.draw_triangle());
+        ok(sc.draw_quad(255, 0, 0, 255));
+        ok(sc.blit_rgba(pattern(16, 8), 16, 8));
+    }
+    sc.destroy();
+    gpu.destroy();
+    assert!(validation_errors() == before);
+}
+
+test("the swapchain follows the window size and present mode") {
+    let gpu = match headless_gpu() {
+        Option::Some(g) => g,
+        Option::None => {
+            return;
+        },
+    };
+    let before = validation_errors();
+    let sc = ok(Swapchain::create(gpu, 32, 32, PresentMode::Fifo));
+    ok(sc.clear(0, 0, 0, 255));
+    sc.set_window_size(80, 20);
+    ok(sc.draw_triangle());
+    assert!(sc.width == 80 && sc.height == 20);
+    sc.set_present_mode(PresentMode::Mailbox);
+    ok(sc.clear(0, 0, 0, 255));
+    // Mailbox when the surface offers it, else Fifo.
+    let mode = sc.present_mode();
+    assert!(match mode {
+        PresentMode::Immediate => false,
+        default => true,
+    });
+    // A minimized window: frames are skipped, not errors.
+    sc.set_window_size(0, 0);
+    ok(sc.clear(0, 0, 0, 255));
+    assert!(sc.minimized());
+    sc.set_window_size(40, 30);
+    ok(sc.blit_rgba(pattern(4, 4), 4, 4));
+    assert!(!sc.minimized() && sc.width == 40);
+    sc.destroy();
+    gpu.destroy();
+    assert!(validation_errors() == before);
+}

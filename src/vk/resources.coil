@@ -32,6 +32,10 @@ use vk::sys::{VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, VK_SEMAPHORE_TYPE_TIM
 /// Nanoseconds `Commands::wait` waits before it gives up (10 s).
 const WAIT_TIMEOUT: int = 10000000000;
 
+/// Image usages that go through an image view: sampled, storage, color,
+/// depth/stencil and input attachments.
+const VIEW_USAGES: int = 188;
+
 /// Memory a host can write and read without flushes.
 const HOST_MEMORY: int = 6;
 
@@ -186,7 +190,11 @@ impl Image {
             },
         };
         check(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory")?;
-        let view = create_view(device, image, format)?;
+        // A view for the usages that read or write through one.
+        let view = 0;
+        if usage & VIEW_USAGES != 0 {
+            view = create_view(device, image, format)?;
+        }
         return Result::Ok(new Image(device, image, memory, view, format, width, height, VK_IMAGE_LAYOUT_UNDEFINED));
     }
 
@@ -202,7 +210,9 @@ impl Image {
     /// Frees the view, the image and its memory. Safe to call twice.
     pub fn destroy() {
         if self.image != 0 {
-            vkDestroyImageView(self.device, self.view, 0);
+            if self.view != 0 {
+                vkDestroyImageView(self.device, self.view, 0);
+            }
             vkDestroyImage(self.device, self.image, 0);
             vkFreeMemory(self.device, self.memory, 0);
             self.image = 0;
